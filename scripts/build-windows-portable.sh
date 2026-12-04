@@ -77,6 +77,32 @@ WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || command 
   --no-translations \
   "$DIST_DIR/jellyfin-tv.exe"
 
+# MSYS2 Qt6 looks in share/qt6/{plugins,qml} unless qt.conf maps them to the portable layout
+cat > "$DIST_DIR/qt.conf" <<'EOF'
+[Paths]
+Prefix = .
+Binaries = .
+Libraries = .
+Plugins = .
+QmlImports = qml
+Qml2Imports = qml
+EOF
+
+# Fallback check in case windeployqt skipped MSYS2 platform, TLS, or QML plugins
+for pdir in platforms tls imageformats; do
+  if [[ ! -d "$DIST_DIR/$pdir" ]] && [[ -d "$PREFIX/share/qt6/plugins/$pdir" ]]; then
+    cp -a "$PREFIX/share/qt6/plugins/$pdir" "$DIST_DIR/"
+  fi
+done
+if [[ ! -d "$DIST_DIR/qml/QtQuick" ]] && [[ -d "$PREFIX/share/qt6/qml/QtQuick" ]]; then
+  mkdir -p "$DIST_DIR/qml"
+  for mod in QtQml QtQuick Qt; do
+    if [[ -d "$PREFIX/share/qt6/qml/$mod" ]]; then
+      cp -a "$PREFIX/share/qt6/qml/$mod" "$DIST_DIR/qml/"
+    fi
+  done
+fi
+
 # Copy MpvQt, libmpv, and all transitive MinGW/Clang DLLs so it runs anywhere with zero installation
 cp -f "$PREFIX"/bin/*MpvQt*.dll "$DIST_DIR/" 2>/dev/null || true
 cp -f "$PREFIX"/bin/libmpv-*.dll "$DIST_DIR/" 2>/dev/null || true

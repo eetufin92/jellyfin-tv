@@ -8,17 +8,66 @@
 #include "system/LosslessScalingController.hpp"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QTextStream>
 #include <QUrl>
 
 #include <clocale>
+#include <cstdio>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
+#ifdef Q_OS_WIN
+QMutex g_logMutex;
+QString g_lastErrorMessage;
+QString g_winExeDir;
+
+QString windowsLogPath()
+{
+    if (!g_winExeDir.isEmpty()) {
+        return g_winExeDir + QStringLiteral("/jellyfin-tv.log");
+    }
+    return QDir::tempPath() + QStringLiteral("/jellyfin-tv.log");
+}
+
+void windowsMessageHandler(QtMsgType type, const QMessageLogContext &, const QString &msg)
+{
+    if (type < QtWarningMsg) {
+        return;
+    }
+    QMutexLocker locker(&g_logMutex);
+    g_lastErrorMessage = msg;
+    QFile f(windowsLogPath());
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        QTextStream out(&f);
+        out << QDateTime::currentDateTime().toString(Qt::ISODate)
+            << " [" << (type == QtFatalMsg ? "FATAL" : (type == QtCriticalMsg ? "CRIT" : "WARN")) << "] "
+            << msg << "\n";
+    }
+    if (type == QtFatalMsg) {
+        const QString text = QStringLiteral("jellyfin-tv failed to start:\n\n%1\n\nLog: %2").arg(msg, QDir::toNativeSeparators(windowsLogPath()));
+        MessageBoxW(nullptr, reinterpret_cast<LPCWSTR>(text.utf16()), L"jellyfin-tv Error", MB_OK | MB_ICONERROR);
+    }
+}
+#endif
+
 class RemoteKeyNormalizer : public QObject
 {
 public:
@@ -65,6 +114,14 @@ int main(int argc, char *argv[])
 
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
+#ifdef Q_OS_WIN
+    wchar_t modPath[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, modPath, MAX_PATH) > 0) {
+        g_winExeDir = QFileInfo(QString::fromWCharArray(modPath)).absolutePath();
+    }
+    qInstallMessageHandler(windowsMessageHandler);
+#endif
+
     QGuiApplication app(argc, argv);
     // Required by libmpv after QGuiApplication changes locale
     std::setlocale(LC_NUMERIC, "C");
@@ -107,6 +164,14 @@ int main(int argc, char *argv[])
 
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/JellyfinTV/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) {
+#ifdef Q_OS_WIN
+        const QString detail = g_lastErrorMessage.isEmpty()
+                                   ? QStringLiteral("Failed to load QML root object.")
+                                   : g_lastErrorMessage;
+        const QString text = QStringLiteral("jellyfin-tv failed to initialize UI:\n\n%1\n\nSee log: %2")
+                                 .arg(detail, QDir::toNativeSeparators(windowsLogPath()));
+        MessageBoxW(nullptr, reinterpret_cast<LPCWSTR>(text.utf16()), L"jellyfin-tv Error", MB_OK | MB_ICONERROR);
+#endif
         return 1;
     }
 
