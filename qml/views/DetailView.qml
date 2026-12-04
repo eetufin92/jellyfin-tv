@@ -6,7 +6,7 @@ FocusScope {
     property var item: ({})
     property var seasons: []
     property var episodes: []
-    property int selectedSeasonIdx: 0
+    property string selectedSeasonId: ""
     property int selectedSourceIdx: 0
     property int focusedActionIdx: 0
     property string focusArea: "actions" // "actions" | "seasons" | "episodes" | "chapters"
@@ -20,7 +20,7 @@ FocusScope {
         seasons = []
         episodes = []
         loadedSeasonId = ""
-        selectedSeasonIdx = 0
+        selectedSeasonId = ""
         selectedSourceIdx = 0
         focusedActionIdx = 0
         focusArea = "actions"
@@ -43,13 +43,39 @@ FocusScope {
         focusActionAt(0)
     }
 
+    function indexOfSeasonId(list, id) {
+        if (!id || !list) return -1
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].id === id) return i
+        }
+        return -1
+    }
+
+    function syncSeasonListSelection() {
+        if (seasonList.count <= 0) return
+        seasonList.currentIndex = Math.max(0, Math.min(selectedVisibleSeasonIdx, seasonList.count - 1))
+        Qt.callLater(function() {
+            if (seasonList.count > 0) {
+                seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+            }
+        })
+    }
+
+    function selectSeasonById(seasonId) {
+        if (!seasonId) return
+        selectedSeasonId = seasonId
+        syncSeasonListSelection()
+        if (seriesKey !== "") {
+            Jellyfin.fetchEpisodes(seriesKey, seasonId)
+        }
+    }
+
     function restoreFocusArea() {
         if (focusArea === "episodes" && episodeList.count > 0) {
             if (episodeList.currentIndex < 0) episodeList.currentIndex = 0
             episodeList.forceActiveFocus()
         } else if (focusArea === "seasons" && seasonList.count > 0) {
-            seasonList.currentIndex = Math.max(0, Math.min(selectedSeasonIdx, seasonList.count - 1))
-            seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+            syncSeasonListSelection()
             seasonList.forceActiveFocus()
         } else if (focusArea === "chapters" && chapterList.count > 0) {
             chapterList.forceActiveFocus()
@@ -71,24 +97,20 @@ FocusScope {
         function onSeasonsLoaded(sId, loadedSeasons) {
             if (sId !== root.seriesKey) return
             root.seasons = loadedSeasons
-            if (loadedSeasons.length > 0) {
-                var targetSeasonId = loadedSeasons[0].id
-                if (root.item.seasonId) {
-                    for (var i = 0; i < loadedSeasons.length; ++i) {
-                        if (loadedSeasons[i].id === root.item.seasonId) {
-                            root.selectedSeasonIdx = i
-                            targetSeasonId = loadedSeasons[i].id
-                            break
-                        }
-                    }
+            var pool = root.visibleSeasons.length > 0 ? root.visibleSeasons : loadedSeasons
+            if (pool.length > 0) {
+                var targetSeasonId = ""
+                if (root.indexOfSeasonId(pool, root.selectedSeasonId) >= 0) {
+                    targetSeasonId = root.selectedSeasonId
+                } else if (root.item.seasonId && root.indexOfSeasonId(pool, root.item.seasonId) >= 0) {
+                    targetSeasonId = root.item.seasonId
+                } else {
+                    targetSeasonId = pool[0].id
                 }
-                seasonList.currentIndex = root.selectedSeasonIdx
-                Qt.callLater(function() {
-                    if (seasonList.count > 0) {
-                        seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
-                    }
-                })
-                Jellyfin.fetchEpisodes(sId, targetSeasonId)
+                root.selectSeasonById(targetSeasonId)
+            } else {
+                root.selectedSeasonId = ""
+                root.episodes = []
             }
         }
         function onEpisodesLoaded(sId, seasonId, loadedEps) {
@@ -123,8 +145,10 @@ FocusScope {
             if (changedId === root.item.id) {
                 Jellyfin.fetchItemDetail(changedId)
             }
-            if (root.seasons.length > 0 && root.selectedSeasonIdx < root.seasons.length) {
-                Jellyfin.fetchEpisodes(root.seriesKey, root.seasons[root.selectedSeasonIdx].id)
+            if (root.seasons.length > 0 && root.seriesKey !== "") {
+                Jellyfin.fetchSeasons(root.seriesKey)
+            } else if (root.selectedSeasonId !== "" && root.seriesKey !== "") {
+                Jellyfin.fetchEpisodes(root.seriesKey, root.selectedSeasonId)
             }
         }
     }
@@ -134,6 +158,20 @@ FocusScope {
             return item.mediaSources[selectedSourceIdx].id || ""
         }
         return ""
+    }
+
+    readonly property var visibleSeasons: {
+        if (!AppConfig.hideWatchedEpisodes) return seasons
+        var out = []
+        for (var i = 0; i < seasons.length; ++i) {
+            if (!seasons[i].played || seasons[i].unplayedItemCount > 0) out.push(seasons[i])
+        }
+        return out
+    }
+
+    readonly property int selectedVisibleSeasonIdx: {
+        var idx = indexOfSeasonId(visibleSeasons, selectedSeasonId)
+        return idx >= 0 ? idx : 0
     }
 
     readonly property var visibleEpisodes: {
@@ -206,6 +244,14 @@ FocusScope {
         } else if (act.id === "unwatched_eps") {
             AppConfig.hideWatchedEpisodes = !AppConfig.hideWatchedEpisodes
             episodeList.currentIndex = 0
+            var pool = visibleSeasons.length > 0 ? visibleSeasons : seasons
+            if (pool.length > 0) {
+                if (indexOfSeasonId(pool, selectedSeasonId) >= 0) {
+                    syncSeasonListSelection()
+                } else {
+                    selectSeasonById(pool[0].id)
+                }
+            }
             Qt.callLater(function() { focusActionAt(keepIdx) })
         } else if (act.id === "preset") {
             var key = seriesKey !== "" ? seriesKey : item.id
@@ -358,8 +404,7 @@ FocusScope {
                             Keys.onRightPressed: if (index + 1 < actionRep.count) actionRep.itemAt(index + 1).forceActiveFocus()
                             Keys.onDownPressed: {
                                 if (seasonList.count > 0) {
-                                    seasonList.currentIndex = Math.max(0, Math.min(root.selectedSeasonIdx, seasonList.count - 1))
-                                    seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                                    root.syncSeasonListSelection()
                                     seasonList.forceActiveFocus()
                                 } else if (episodeList.count > 0) {
                                     episodeList.forceActiveFocus()
@@ -402,7 +447,7 @@ FocusScope {
             spacing: Theme.px(16)
 
             Item {
-                visible: root.seasons.length > 0
+                visible: root.visibleSeasons.length > 0
                 width: parent.width
                 height: Theme.px(44)
 
@@ -417,15 +462,14 @@ FocusScope {
                     preferredHighlightBegin: Theme.px(16)
                     preferredHighlightEnd: Math.max(Theme.px(200), width - Theme.px(48))
                     highlightRangeMode: ListView.ApplyRange
-                    model: root.seasons
+                    model: root.visibleSeasons
 
                     onActiveFocusChanged: if (activeFocus) root.focusArea = "seasons"
                     onCountChanged: {
                         if (root.visible && root.focusArea === "seasons" && count > 0) {
                             Qt.callLater(function() {
                                 if (root.visible && root.focusArea === "seasons" && seasonList.count > 0) {
-                                    seasonList.currentIndex = Math.max(0, Math.min(root.selectedSeasonIdx, seasonList.count - 1))
-                                    seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                                    root.syncSeasonListSelection()
                                     seasonList.forceActiveFocus()
                                 }
                             })
@@ -461,19 +505,13 @@ FocusScope {
                         width: Math.min(Math.ceil(Math.max(sMetrics.advanceWidth, sMetrics.boundingRect.width)) + Theme.px(36), Math.max(Theme.px(180), seasonList.width - Theme.px(24)))
                         height: Theme.px(44)
 
-                        Keys.onReturnPressed: {
-                            root.selectedSeasonIdx = index
-                            Jellyfin.fetchEpisodes(root.seriesKey, modelData.id)
-                        }
-                        Keys.onEnterPressed: {
-                            root.selectedSeasonIdx = index
-                            Jellyfin.fetchEpisodes(root.seriesKey, modelData.id)
-                        }
+                        Keys.onReturnPressed: root.selectSeasonById(modelData.id)
+                        Keys.onEnterPressed: root.selectSeasonById(modelData.id)
 
                         Rectangle {
                             anchors.fill: parent
                             radius: Theme.px(22)
-                            color: sBtn.activeFocus ? Theme.accentPrimary : (index === root.selectedSeasonIdx ? "#33ffffff" : Theme.bgElevated)
+                            color: sBtn.activeFocus ? Theme.accentPrimary : (modelData.id === root.selectedSeasonId ? "#33ffffff" : Theme.bgElevated)
                             border.color: sBtn.activeFocus ? Theme.accentFocusBorder : "transparent"
                             border.width: Theme.px(3)
                             Text {
@@ -493,8 +531,7 @@ FocusScope {
                             onClicked: {
                                 seasonList.currentIndex = index
                                 seasonList.forceActiveFocus()
-                                root.selectedSeasonIdx = index
-                                Jellyfin.fetchEpisodes(root.seriesKey, modelData.id)
+                                root.selectSeasonById(modelData.id)
                             }
                         }
                     }
@@ -548,7 +585,7 @@ FocusScope {
             ListView {
                 id: episodeList
                 width: parent.width
-                height: root.seasons.length > 0 ? parent.height - Theme.px(60) : parent.height
+                height: root.visibleSeasons.length > 0 ? parent.height - Theme.px(60) : parent.height
                 onActiveFocusChanged: if (activeFocus) root.focusArea = "episodes"
                 spacing: Theme.px(12)
                 topMargin: Theme.px(6)
@@ -563,8 +600,11 @@ FocusScope {
 
                 Text {
                     anchors.centerIn: parent
-                    visible: root.episodes.length > 0 && root.visibleEpisodes.length === 0
-                    text: "All episodes in this season are watched (Unwatched Only is ON)."
+                    visible: (root.seasons.length > 0 && root.visibleSeasons.length === 0)
+                             || (root.episodes.length > 0 && root.visibleEpisodes.length === 0)
+                    text: (root.seasons.length > 0 && root.visibleSeasons.length === 0)
+                          ? "All seasons are watched (Unwatched Only is ON)."
+                          : "All episodes in this season are watched (Unwatched Only is ON)."
                     color: Theme.textSecondary
                     font.pixelSize: Theme.px(22)
                 }
@@ -575,8 +615,7 @@ FocusScope {
                         if (currentIndex > 0) currentIndex--
                         else if (!e.isAutoRepeat) {
                             if (seasonList.count > 0) {
-                                seasonList.currentIndex = Math.max(0, Math.min(root.selectedSeasonIdx, seasonList.count - 1))
-                                seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                                root.syncSeasonListSelection()
                                 seasonList.forceActiveFocus()
                             } else {
                                 root.focusFirstButton()
