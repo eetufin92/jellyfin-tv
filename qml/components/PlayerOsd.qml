@@ -292,6 +292,9 @@ FocusScope {
 
                         MouseArea {
                             anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onPositionChanged: if (!actBtn.activeFocus) root.focusAction(index)
                             onClicked: {
                                 root.focusAction(index)
                                 root.triggerAction(modelData.id)
@@ -449,6 +452,14 @@ FocusScope {
 
                     MouseArea {
                         anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: {
+                            if (drawerList.currentIndex !== index || !dRow.activeFocus) {
+                                drawerList.currentIndex = index
+                                dRow.forceActiveFocus()
+                            }
+                        }
                         onClicked: {
                             dRow.forceActiveFocus()
                             dRow.activate()

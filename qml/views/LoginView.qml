@@ -190,7 +190,13 @@ FocusScope {
                             font.bold: true
                         }
                     }
-                    MouseArea { anchors.fill: parent; onClicked: Jellyfin.login(root.serverText, root.userText, root.passText) }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: if (!signInBtn.activeFocus) signInBtn.forceActiveFocus()
+                        onClicked: Jellyfin.login(root.serverText, root.userText, root.passText)
+                    }
                 }
 
                 FocusScope {
@@ -217,7 +223,13 @@ FocusScope {
                             font.bold: true
                         }
                     }
-                    MouseArea { anchors.fill: parent; onClicked: Jellyfin.startQuickConnect(root.serverText) }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: if (!qcBtn.activeFocus) qcBtn.forceActiveFocus()
+                        onClicked: Jellyfin.startQuickConnect(root.serverText)
+                    }
                 }
             }
 

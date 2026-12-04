@@ -432,7 +432,13 @@ FocusScope {
                                 }
                             }
 
-                            MouseArea { anchors.fill: parent; onClicked: { actBtn.forceActiveFocus(); root.triggerAction(modelData) } }
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onPositionChanged: if (!actBtn.activeFocus) actBtn.forceActiveFocus()
+                                onClicked: { actBtn.forceActiveFocus(); root.triggerAction(modelData) }
+                            }
                         }
                     }
                 }
@@ -528,6 +534,16 @@ FocusScope {
 
                         MouseArea {
                             anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onPositionChanged: {
+                                if (seasonList.currentIndex !== index || !sBtn.activeFocus) {
+                                    seasonList.highlightMoveDuration = 0
+                                    seasonList.currentIndex = index
+                                    sBtn.forceActiveFocus()
+                                    seasonList.highlightMoveDuration = 65
+                                }
+                            }
                             onClicked: {
                                 seasonList.currentIndex = index
                                 seasonList.forceActiveFocus()
@@ -760,9 +776,25 @@ FocusScope {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: {
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: {
+                            if (episodeList.currentIndex !== index || !epRow.activeFocus) {
+                                episodeList.highlightMoveDuration = 0
+                                episodeList.currentIndex = index
+                                epRow.forceActiveFocus()
+                                episodeList.highlightMoveDuration = 65
+                            }
+                        }
+                        onClicked: function(mouse) {
+                            episodeList.currentIndex = index
                             epRow.forceActiveFocus()
-                            Playback.playItem(modelData.id, -1, "")
+                            if (mouse.button === Qt.RightButton) {
+                                root.openContextMenu(modelData, epRow)
+                            } else {
+                                Playback.playItem(modelData.id, -1, "")
+                            }
                         }
                     }
                 }
@@ -836,7 +868,19 @@ FocusScope {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: Playback.playItem(root.item.id, modelData.startSeconds, root.chosenSourceId)
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: {
+                            if (chapterList.currentIndex !== index || !chCard.activeFocus) {
+                                chapterList.currentIndex = index
+                                chCard.forceActiveFocus()
+                            }
+                        }
+                        onClicked: {
+                            chapterList.currentIndex = index
+                            chCard.forceActiveFocus()
+                            Playback.playItem(root.item.id, modelData.startSeconds, root.chosenSourceId)
+                        }
                     }
                 }
             }

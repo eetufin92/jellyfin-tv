@@ -129,6 +129,9 @@ FocusScope {
 
                 MouseArea {
                     anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onPositionChanged: if (!btn.activeFocus) btn.forceActiveFocus()
                     onClicked: {
                         btn.forceActiveFocus()
                         btn.trigger()

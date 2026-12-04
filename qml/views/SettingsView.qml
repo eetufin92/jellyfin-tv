@@ -338,6 +338,16 @@ FocusScope {
 
                 MouseArea {
                     anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onPositionChanged: {
+                        if (settingsList.currentIndex !== index || !sRow.activeFocus) {
+                            settingsList.highlightMoveDuration = 0
+                            settingsList.currentIndex = index
+                            sRow.forceActiveFocus()
+                            settingsList.highlightMoveDuration = 65
+                        }
+                    }
                     onClicked: {
                         settingsList.currentIndex = index
                         sRow.forceActiveFocus()

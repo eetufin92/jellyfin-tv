@@ -20,6 +20,7 @@
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSurfaceFormat>
 #include <QTextStream>
 #include <QUrl>
 
@@ -115,12 +116,21 @@ int main(int argc, char *argv[])
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
 #ifdef Q_OS_WIN
+    if (!qEnvironmentVariableIsSet("QSG_RENDER_LOOP")) {
+        qputenv("QSG_RENDER_LOOP", "threaded");
+    }
     wchar_t modPath[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, modPath, MAX_PATH) > 0) {
         g_winExeDir = QFileInfo(QString::fromWCharArray(modPath)).absolutePath();
     }
     qInstallMessageHandler(windowsMessageHandler);
 #endif
+
+    QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
+    fmt.setRenderableType(QSurfaceFormat::OpenGL);
+    fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+    fmt.setSwapInterval(1);
+    QSurfaceFormat::setDefaultFormat(fmt);
 
     QGuiApplication app(argc, argv);
     // Required by libmpv after QGuiApplication changes locale

@@ -129,7 +129,13 @@ FocusScope {
                 font.bold: true
             }
         }
-        MouseArea { anchors.fill: parent; onClicked: Playback.skipActiveSegment() }
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onPositionChanged: if (!skipIntroBtn.activeFocus) skipIntroBtn.forceActiveFocus()
+            onClicked: Playback.skipActiveSegment()
+        }
     }
 
     // Auto-skip Undo toast
@@ -217,7 +223,13 @@ FocusScope {
                         border.width: Theme.px(3)
                         Text { anchors.centerIn: parent; text: "▶ Play Now"; color: Theme.textPrimary; font.pixelSize: Theme.px(20); font.bold: true }
                     }
-                    MouseArea { anchors.fill: parent; onClicked: Playback.playNextEpisode() }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: if (!upNextPlayBtn.activeFocus) upNextPlayBtn.forceActiveFocus()
+                        onClicked: Playback.playNextEpisode()
+                    }
                 }
 
                 FocusScope {
@@ -238,7 +250,13 @@ FocusScope {
                         border.width: Theme.px(3)
                         Text { anchors.centerIn: parent; text: "Dismiss"; color: Theme.textPrimary; font.pixelSize: Theme.px(20) }
                     }
-                    MouseArea { anchors.fill: parent; onClicked: Playback.dismissUpNext() }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: if (!upNextCancelBtn.activeFocus) upNextCancelBtn.forceActiveFocus()
+                        onClicked: Playback.dismissUpNext()
+                    }
                 }
             }
         }

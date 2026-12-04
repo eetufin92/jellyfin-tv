@@ -243,6 +243,14 @@ FocusScope {
 
                     MouseArea {
                         anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: {
+                            if (menuList.currentIndex !== index || !mBtn.activeFocus) {
+                                menuList.currentIndex = index
+                                mBtn.forceActiveFocus()
+                            }
+                        }
                         onClicked: {
                             menuList.currentIndex = index
                             root.trigger(modelData)
@@ -322,6 +330,9 @@ FocusScope {
                     }
                     MouseArea {
                         anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: if (!mediaInfoCloseBtn.activeFocus) mediaInfoCloseBtn.forceActiveFocus()
                         onClicked: { root.mediaInfoMode = false; Qt.callLater(function() { menuList.forceActiveFocus() }) }
                     }
                 }

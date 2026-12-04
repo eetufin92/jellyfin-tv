@@ -108,6 +108,9 @@ FocusScope {
 
                         MouseArea {
                             anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onPositionChanged: if (!keyBtn.activeFocus) root.focusKey(keyRow.rIdx, index)
                             onClicked: {
                                 root.focusKey(keyRow.rIdx, index)
                                 root.pressKey(modelData)

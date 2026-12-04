@@ -176,7 +176,13 @@ FocusScope {
                             }
                         }
 
-                        MouseArea { anchors.fill: parent; onClicked: { fBtn.forceActiveFocus(); fBtn.trigger() } }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onPositionChanged: if (!fBtn.activeFocus) fBtn.forceActiveFocus()
+                            onClicked: { fBtn.forceActiveFocus(); fBtn.trigger() }
+                        }
                     }
                 }
             }
