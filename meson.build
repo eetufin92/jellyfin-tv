@@ -31,6 +31,7 @@ if not mpvqt_dep.found()
     mpvqt_lib = cpp.find_library('MpvQt', dirs: [
       get_option('prefix') / 'lib',
       'C:/msys64/ucrt64/lib',
+      'C:/msys64/clangarm64/lib',
       'C:/msys64/mingw64/lib',
     ])
     mpvqt_dep = declare_dependency(

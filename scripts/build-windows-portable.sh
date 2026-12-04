@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a self-contained portable Windows x86_64 bundle in MSYS2 UCRT64 (no admin needed).
+# Build a self-contained portable Windows bundle in MSYS2 UCRT64 (x86_64) or CLANGARM64 (arm64).
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PREFIX="${MINGW_PREFIX:-/ucrt64}"
 PKG_PREFIX="mingw-w64-ucrt-x86_64"
+TARGET_ARCH="x86_64"
+COMPILER_PKGS=("${PKG_PREFIX}-gcc")
 if [[ "${MSYSTEM:-UCRT64}" == "MINGW64" ]]; then
   PREFIX="${MINGW_PREFIX:-/mingw64}"
   PKG_PREFIX="mingw-w64-x86_64"
+  COMPILER_PKGS=("${PKG_PREFIX}-gcc")
+elif [[ "${MSYSTEM:-UCRT64}" == "CLANGARM64" ]]; then
+  PREFIX="${MINGW_PREFIX:-/clangarm64}"
+  PKG_PREFIX="mingw-w64-clang-aarch64"
+  TARGET_ARCH="arm64"
+  COMPILER_PKGS=("${PKG_PREFIX}-clang" "${PKG_PREFIX}-lld")
 fi
 PREFIX_WIN="$(cygpath -m "$PREFIX" 2>/dev/null || echo "$PREFIX")"
 export CMAKE_PREFIX_PATH="${PREFIX_WIN}${CMAKE_PREFIX_PATH:+;$CMAKE_PREFIX_PATH}"
 
-echo "==> Using MSYS2 prefix: $PREFIX ($PREFIX_WIN, $PKG_PREFIX)"
+echo "==> Using MSYS2 prefix: $PREFIX ($PREFIX_WIN, $PKG_PREFIX, arch=$TARGET_ARCH)"
 
 if [[ "${SKIP_PACMAN:-0}" != "1" ]]; then
   pacman -S --noconfirm --needed \
-    "${PKG_PREFIX}-gcc" \
+    "${COMPILER_PKGS[@]}" \
     "${PKG_PREFIX}-meson" \
     "${PKG_PREFIX}-ninja" \
     "${PKG_PREFIX}-cmake" \
@@ -118,8 +126,9 @@ PY
 
 copy_dll_closure
 
-echo "==> Creating portable archive jellyfin-tv-windows-x86_64.zip..."
-python3 - "$ROOT_DIR/dist" "$ROOT_DIR/jellyfin-tv-windows-x86_64.zip" <<'PY'
+OUT_ZIP="jellyfin-tv-windows-${TARGET_ARCH}.zip"
+echo "==> Creating portable archive ${OUT_ZIP}..."
+python3 - "$ROOT_DIR/dist" "$ROOT_DIR/${OUT_ZIP}" <<'PY'
 import os, sys, zipfile
 from pathlib import Path
 
@@ -138,5 +147,5 @@ with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compressle
             zf.write(full, arc)
 PY
 
-sha256sum "$ROOT_DIR/jellyfin-tv-windows-x86_64.zip" > "$ROOT_DIR/jellyfin-tv-windows-x86_64.zip.sha256"
-echo "==> Done: $ROOT_DIR/jellyfin-tv-windows-x86_64.zip"
+sha256sum "$ROOT_DIR/${OUT_ZIP}" > "$ROOT_DIR/${OUT_ZIP}.sha256"
+echo "==> Done: $ROOT_DIR/${OUT_ZIP}"

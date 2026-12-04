@@ -33,7 +33,7 @@ Prebuilt archives are published on [GitHub Releases](https://github.com/eetufin9
   tar -xzf jellyfin-tv-linux-x86_64.tar.gz
   ./jellyfin-tv/jellyfin-tv
   ```
-- **Windows (`jellyfin-tv-windows-x86_64.zip`)** — fully portable self-contained bundle (no admin or installer needed). Extract anywhere and run `jellyfin-tv.exe`. Config, presets, and cache stay inside the sibling `portable/` folder (or `%LOCALAPPDATA%\jellyfin-tv` if `portable/` is removed). Includes optional **Lossless Scaling** integration in Settings when Lossless Scaling is detected.
+- **Windows (`jellyfin-tv-windows-x86_64.zip` / `jellyfin-tv-windows-arm64.zip`)** — fully portable self-contained bundles (no admin or installer needed), including native ARM64 builds for Snapdragon X / Windows on ARM. Extract anywhere and run `jellyfin-tv.exe`. Config, presets, and cache stay inside the sibling `portable/` folder (or `%LOCALAPPDATA%\jellyfin-tv` if `portable/` is removed). Includes optional **Lossless Scaling** integration in Settings when Lossless Scaling is detected.
 
 ## Build, Test & Install
 
@@ -45,7 +45,7 @@ meson test -C build --print-errorlogs
 sudo ninja -C build install
 ```
 
-### Windows (Portable via MSYS2 UCRT64)
+### Windows (Portable via MSYS2 UCRT64 or CLANGARM64)
 ```bash
 ./scripts/build-windows-portable.sh
 ```
