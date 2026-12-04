@@ -1,11 +1,11 @@
 #include "AppConfig.hpp"
+#include "AppPaths.hpp"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QStandardPaths>
 #include <QUuid>
 
 AppConfig::AppConfig(const QString &configPath, QObject *parent)
@@ -13,9 +13,7 @@ AppConfig::AppConfig(const QString &configPath, QObject *parent)
     , m_configPath(configPath)
 {
     if (m_configPath.isEmpty()) {
-        const QString dir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
-                            + QStringLiteral("/jellyfin-tv");
-        m_configPath = dir + QStringLiteral("/config.json");
+        m_configPath = AppPaths::configDir() + QStringLiteral("/config.json");
     }
     load();
 }
@@ -160,6 +158,18 @@ void AppConfig::setHideWatchedEpisodes(bool hide)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setLosslessScalingMode(const QString &mode)
+{
+    QString clean = mode;
+    if (clean != QStringLiteral("borderless") && clean != QStringLiteral("auto")) {
+        clean = QStringLiteral("off");
+    }
+    if (m_losslessScalingMode == clean) return;
+    m_losslessScalingMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
 bool AppConfig::load()
 {
     QFile file(m_configPath);
@@ -198,6 +208,10 @@ bool AppConfig::load()
     m_outroRegex = obj.value(QStringLiteral("outroRegex")).toString(m_outroRegex);
     m_uiScaleMultiplier = qBound(1.0, obj.value(QStringLiteral("uiScaleMultiplier")).toDouble(1.45), 2.0);
     m_hideWatchedEpisodes = obj.value(QStringLiteral("hideWatchedEpisodes")).toBool(false);
+    m_losslessScalingMode = obj.value(QStringLiteral("losslessScalingMode")).toString(QStringLiteral("off"));
+    if (m_losslessScalingMode != QStringLiteral("borderless") && m_losslessScalingMode != QStringLiteral("auto")) {
+        m_losslessScalingMode = QStringLiteral("off");
+    }
     return true;
 }
 
@@ -223,6 +237,7 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("outroRegex"), m_outroRegex);
     obj.insert(QStringLiteral("uiScaleMultiplier"), m_uiScaleMultiplier);
     obj.insert(QStringLiteral("hideWatchedEpisodes"), m_hideWatchedEpisodes);
+    obj.insert(QStringLiteral("losslessScalingMode"), m_losslessScalingMode);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

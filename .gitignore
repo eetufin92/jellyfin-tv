@@ -2,6 +2,7 @@ build/
 build-*/
 dist/
 *.tar.gz*
+*.zip*
 .cache/
 *.user
 *.autosave

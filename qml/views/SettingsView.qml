@@ -21,6 +21,10 @@ FocusScope {
         function onConfigChanged() { syncModel(false) }
     }
     Connections {
+        target: LosslessScaling
+        function onStateChanged() { syncModel(false) }
+    }
+    Connections {
         target: Presets
         function onPresetsChanged() { syncModel(false) }
     }
@@ -104,6 +108,18 @@ FocusScope {
             value: AppConfig.useDisplayResample ? "ON" : "OFF"
         })
 
+        if (LosslessScaling.installed) {
+            rows.push({
+                rowId: "losslessscaling",
+                libId: "",
+                title: "Lossless Scaling (Windows)",
+                subtitle: LosslessScaling.statusText + " — Borderless keeps window capturable; Auto toggles " + LosslessScaling.hotkeyText + " during playback",
+                value: AppConfig.losslessScalingMode === "auto"
+                       ? ("Auto (" + LosslessScaling.hotkeyText + ")")
+                       : (AppConfig.losslessScalingMode === "borderless" ? "Borderless Only" : "Off")
+            })
+        }
+
         for (var i = 0; i < Jellyfin.views.length; ++i) {
             var v = Jellyfin.views[i]
             var libDef = Presets.libraryDefault(v.id)
@@ -154,6 +170,7 @@ FocusScope {
             var cur = settingsModel.get(j)
             if (cur.value !== r.value) settingsModel.setProperty(j, "value", r.value)
             if (cur.title !== r.title) settingsModel.setProperty(j, "title", r.title)
+            if (cur.subtitle !== r.subtitle) settingsModel.setProperty(j, "subtitle", r.subtitle)
         }
     }
 
@@ -198,6 +215,9 @@ FocusScope {
             AppConfig.modeSwitchDelayMs = next
         } else if (row.rowId === "resample") {
             AppConfig.useDisplayResample = !AppConfig.useDisplayResample
+        } else if (row.rowId === "losslessscaling") {
+            var ls = AppConfig.losslessScalingMode
+            AppConfig.losslessScalingMode = (ls === "off") ? "borderless" : (ls === "borderless" ? "auto" : "off")
         } else if (row.rowId === "libpreset") {
             var nextLib = cyclePresetId(Presets.libraryDefault(row.libId), true)
             Presets.setLibraryDefault(row.libId, nextLib)

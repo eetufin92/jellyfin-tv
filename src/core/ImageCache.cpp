@@ -1,4 +1,5 @@
 #include "ImageCache.hpp"
+#include "AppPaths.hpp"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -7,7 +8,6 @@
 #include <QFileInfo>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QStandardPaths>
 #include <QUrl>
 
 #include <algorithm>
@@ -17,8 +17,7 @@ static constexpr qint64 kMaxCacheBytes = 256LL * 1024LL * 1024LL; // 256 MiB
 ImageCache::ImageCache(QObject *parent)
     : QObject(parent)
 {
-    m_cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                 + QStringLiteral("/jellyfin-tv/images");
+    m_cacheDir = AppPaths::cacheDir();
     QDir().mkpath(m_cacheDir);
 }
 

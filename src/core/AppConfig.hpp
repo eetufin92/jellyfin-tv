@@ -24,6 +24,7 @@ class AppConfig : public QObject
     Q_PROPERTY(QString outroRegex READ outroRegex WRITE setOutroRegex NOTIFY configChanged)
     Q_PROPERTY(double uiScaleMultiplier READ uiScaleMultiplier WRITE setUiScaleMultiplier NOTIFY configChanged)
     Q_PROPERTY(bool hideWatchedEpisodes READ hideWatchedEpisodes WRITE setHideWatchedEpisodes NOTIFY configChanged)
+    Q_PROPERTY(QString losslessScalingMode READ losslessScalingMode WRITE setLosslessScalingMode NOTIFY configChanged)
 
 public:
     explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
@@ -75,6 +76,9 @@ public:
     bool hideWatchedEpisodes() const { return m_hideWatchedEpisodes; }
     void setHideWatchedEpisodes(bool hide);
 
+    QString losslessScalingMode() const { return m_losslessScalingMode; }
+    void setLosslessScalingMode(const QString &mode);
+
     bool load();
     bool save() const;
 
@@ -100,4 +104,5 @@ private:
     QString m_outroRegex = QStringLiteral(R"(^(outro|ending|ed|credits)\b)");
     double m_uiScaleMultiplier = 1.45;
     bool m_hideWatchedEpisodes = false;
+    QString m_losslessScalingMode = QStringLiteral("off");
 };

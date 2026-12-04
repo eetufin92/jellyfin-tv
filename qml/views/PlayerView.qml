@@ -36,6 +36,7 @@ FocusScope {
         }
         function onPlayerClosed() {
             DisplayMode.restoreDesktopMode()
+            LosslessScaling.setPlaybackActive(false)
         }
     }
 
@@ -44,6 +45,7 @@ FocusScope {
                                         mpvPlayer.videoHeight,
                                         mpvPlayer.containerFps,
                                         mpvPlayer.shaderProfile)
+        LosslessScaling.setPlaybackActive(mpvPlayer.mediaLoaded)
     }
 
     Rectangle {

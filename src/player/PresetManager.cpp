@@ -1,4 +1,5 @@
 #include "PresetManager.hpp"
+#include "../core/AppPaths.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -6,7 +7,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
-#include <QStandardPaths>
 #include <QVariantMap>
 
 PresetManager::PresetManager(const QString &filePath, QObject *parent)
@@ -14,8 +14,7 @@ PresetManager::PresetManager(const QString &filePath, QObject *parent)
     , m_filePath(filePath)
 {
     if (m_filePath.isEmpty()) {
-        m_filePath = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
-                     + QStringLiteral("/jellyfin-tv/presets.json");
+        m_filePath = AppPaths::configDir() + QStringLiteral("/presets.json");
     }
     load();
 }

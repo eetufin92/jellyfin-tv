@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build a self-contained portable Windows x86_64 bundle in MSYS2 UCRT64 (no admin needed).
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+PREFIX="${MINGW_PREFIX:-/ucrt64}"
+PKG_PREFIX="mingw-w64-ucrt-x86_64"
+if [[ "${MSYSTEM:-UCRT64}" == "MINGW64" ]]; then
+  PREFIX="${MINGW_PREFIX:-/mingw64}"
+  PKG_PREFIX="mingw-w64-x86_64"
+fi
+PREFIX_WIN="$(cygpath -m "$PREFIX" 2>/dev/null || echo "$PREFIX")"
+export CMAKE_PREFIX_PATH="${PREFIX_WIN}${CMAKE_PREFIX_PATH:+;$CMAKE_PREFIX_PATH}"
+
+echo "==> Using MSYS2 prefix: $PREFIX ($PREFIX_WIN, $PKG_PREFIX)"
+
+if [[ "${SKIP_PACMAN:-0}" != "1" ]]; then
+  pacman -S --noconfirm --needed \
+    "${PKG_PREFIX}-gcc" \
+    "${PKG_PREFIX}-meson" \
+    "${PKG_PREFIX}-ninja" \
+    "${PKG_PREFIX}-cmake" \
+    "${PKG_PREFIX}-pkgconf" \
+    "${PKG_PREFIX}-extra-cmake-modules" \
+    "${PKG_PREFIX}-qt6-base" \
+    "${PKG_PREFIX}-qt6-declarative" \
+    "${PKG_PREFIX}-qt6-websockets" \
+    "${PKG_PREFIX}-qt6-svg" \
+    "${PKG_PREFIX}-qt6-imageformats" \
+    "${PKG_PREFIX}-qt6-shadertools" \
+    "${PKG_PREFIX}-mpv" \
+    git
+fi
+
+if [[ ! -f "${PREFIX}/include/MpvQt/MpvAbstractItem" ]]; then
+  echo "==> Building & installing KDE MpvQt into ${PREFIX}..."
+  MPVQT_SRC="$(mktemp -d)"
+  trap 'rm -rf "$MPVQT_SRC"' EXIT
+  git clone --depth 1 --branch v1.2.0 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC/src" \
+    || git clone --depth 1 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC/src"
+  cmake -S "$MPVQT_SRC/src" -B "$MPVQT_SRC/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX_WIN" \
+    -DBUILD_SHARED_LIBS=ON
+  cmake --build "$MPVQT_SRC/build"
+  cmake --install "$MPVQT_SRC/build"
+fi
+
+echo "==> Configuring and building jellyfin-tv..."
+rm -rf build-win dist
+meson setup build-win --prefix="$PREFIX_WIN" --buildtype=release
+ninja -C build-win
+
+echo "==> Running unit tests..."
+QT_QPA_PLATFORM=offscreen meson test -C build-win --print-errorlogs
+
+echo "==> Staging portable bundle..."
+DIST_DIR="$ROOT_DIR/dist/jellyfin-tv"
+mkdir -p "$DIST_DIR/shaders" "$DIST_DIR/portable"
+install -m 755 build-win/jellyfin-tv.exe "$DIST_DIR/jellyfin-tv.exe"
+install -m 644 shaders/*.glsl "$DIST_DIR/shaders/"
+install -m 644 LICENSE README.md "$DIST_DIR/"
+
+WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || command -v windeployqt)"
+"$WINDEPLOYQT" \
+  --qmldir "$ROOT_DIR/qml" \
+  --no-translations \
+  --no-compiler-runtime \
+  "$DIST_DIR/jellyfin-tv.exe"
+
+# Copy MpvQt, libmpv, and all transitive MinGW DLLs so it runs anywhere with zero installation
+cp -f "$PREFIX"/bin/*MpvQt*.dll "$DIST_DIR/" 2>/dev/null || true
+cp -f "$PREFIX"/bin/libmpv-*.dll "$DIST_DIR/" 2>/dev/null || true
+
+copy_dll_closure() {
+  local prefix_win
+  prefix_win="$(cygpath -m "$PREFIX")"
+  python3 - "$DIST_DIR" "$PREFIX" "$prefix_win" <<'PY'
+import os, shutil, subprocess, sys
+from pathlib import Path
+
+dist_dir = Path(sys.argv[1])
+prefix_posix = sys.argv[2].rstrip("/")
+prefix_win = sys.argv[3].rstrip("/").lower()
+bin_dir = Path(prefix_posix) / "bin"
+
+seen_bins = set()
+copied = set(p.name.lower() for p in dist_dir.glob("*.dll"))
+
+while True:
+    targets = [p for ext in ("*.exe", "*.dll") for p in dist_dir.rglob(ext) if str(p) not in seen_bins]
+    if not targets:
+        break
+    added_any = False
+    for t in targets:
+        seen_bins.add(str(t))
+        out = subprocess.check_output(["ldd", str(t)], text=True, errors="ignore")
+        for line in out.splitlines():
+            if "=>" not in line:
+                continue
+            rhs = line.split("=>", 1)[1].strip()
+            dll_path = rhs.split(" (", 1)[0].strip()
+            low = dll_path.replace("\\", "/").lower()
+            if low.startswith(prefix_posix.lower() + "/bin/") or low.startswith(prefix_win + "/bin/"):
+                name = os.path.basename(dll_path)
+                if name.lower() not in copied:
+                    src = bin_dir / name
+                    if src.exists():
+                        shutil.copy2(src, dist_dir / name)
+                        copied.add(name.lower())
+                        added_any = True
+    if not added_any and all(str(p) in seen_bins for ext in ("*.exe", "*.dll") for p in dist_dir.rglob(ext)):
+        break
+PY
+}
+
+copy_dll_closure
+
+echo "==> Creating portable archive jellyfin-tv-windows-x86_64.zip..."
+python3 - "$ROOT_DIR/dist" "$ROOT_DIR/jellyfin-tv-windows-x86_64.zip" <<'PY'
+import os, sys, zipfile
+from pathlib import Path
+
+dist_root = Path(sys.argv[1])
+zip_path = Path(sys.argv[2])
+
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    for root, dirs, files in os.walk(dist_root):
+        rel_root = Path(root).relative_to(dist_root)
+        if not files and not dirs:
+            arc = rel_root.as_posix().rstrip("/") + "/"
+            zf.writestr(zipfile.ZipInfo(arc), b"")
+        for fname in sorted(files):
+            full = Path(root) / fname
+            arc = (rel_root / fname).as_posix()
+            zf.write(full, arc)
+PY
+
+sha256sum "$ROOT_DIR/jellyfin-tv-windows-x86_64.zip" > "$ROOT_DIR/jellyfin-tv-windows-x86_64.zip.sha256"
+echo "==> Done: $ROOT_DIR/jellyfin-tv-windows-x86_64.zip"

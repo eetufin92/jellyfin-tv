@@ -25,7 +25,11 @@ void MpvPlayerItem::onMpvReady()
 {
     m_ready = true;
     setProperty(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
+#ifdef Q_OS_WIN
+    setProperty(QStringLiteral("ao"), QStringLiteral("wasapi"));
+#elif defined(Q_OS_LINUX)
     setProperty(QStringLiteral("ao"), QStringLiteral("pipewire,pulse"));
+#endif
     setProperty(QStringLiteral("client-name"), QStringLiteral("jellyfin-tv"));
     setProperty(QStringLiteral("keep-open"), QStringLiteral("yes"));
     setProperty(QStringLiteral("sub-auto"), QStringLiteral("no"));
@@ -207,8 +211,8 @@ void MpvPlayerItem::setDisplayResample(bool enabled)
 QString MpvPlayerItem::resolveShaderDirectory() const
 {
     const QStringList candidates{
-        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/jellyfin-tv/shaders"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/shaders"),
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/jellyfin-tv/shaders"),
         QStringLiteral(JELLYFIN_TV_SHADER_DIR),
     };
     for (const QString &dir : candidates) {

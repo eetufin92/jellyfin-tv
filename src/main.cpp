@@ -5,6 +5,7 @@
 #include "player/PlaybackController.hpp"
 #include "player/PresetManager.hpp"
 #include "system/DisplayModeController.hpp"
+#include "system/LosslessScalingController.hpp"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -55,10 +56,12 @@ protected:
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_LINUX
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM") && qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) {
         qputenv("QT_QPA_PLATFORM", "wayland");
     }
     qputenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1");
+#endif
 
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
@@ -71,7 +74,9 @@ int main(int argc, char *argv[])
 
     app.setApplicationName(QStringLiteral("jellyfin-tv"));
     app.setOrganizationName(QStringLiteral("jellyfin-tv"));
+#ifdef Q_OS_LINUX
     app.setDesktopFileName(QStringLiteral("jellyfin-tv"));
+#endif
 
     AppConfig config;
     ImageCache imageCache;
@@ -79,6 +84,7 @@ int main(int argc, char *argv[])
     PresetManager presets;
     PlaybackController playback(&config, &client, &presets);
     DisplayModeController displayMode(&config);
+    LosslessScalingController losslessScaling(&config);
     QObject::connect(&displayMode, &DisplayModeController::modeSwitched,
                      &playback, &PlaybackController::handleDisplayModeSwitched);
     QObject::connect(&displayMode, &DisplayModeController::modeReadyNoSwitch,
@@ -93,6 +99,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Presets"), &presets);
     engine.rootContext()->setContextProperty(QStringLiteral("Playback"), &playback);
     engine.rootContext()->setContextProperty(QStringLiteral("DisplayMode"), &displayMode);
+    engine.rootContext()->setContextProperty(QStringLiteral("LosslessScaling"), &losslessScaling);
 
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, []() {
         QCoreApplication::exit(1);

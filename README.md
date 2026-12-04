@@ -26,20 +26,28 @@ sudo pacman -S meson ninja pkgconf qt6-base qt6-declarative qt6-websockets qt6-s
 
 ## Prebuilt Releases
 
-Prebuilt `jellyfin-tv-linux-x86_64.tar.gz` archives are published on [GitHub Releases](https://github.com/eetufin92/jellyfin-tv/releases) (compiled on Arch Linux `x86_64`; requires the runtime packages above such as `qt6-*`, `mpv`, and `mpvqt`):
+Prebuilt archives are published on [GitHub Releases](https://github.com/eetufin92/jellyfin-tv/releases):
 
-```bash
-tar -xzf jellyfin-tv-linux-x86_64.tar.gz
-./jellyfin-tv/jellyfin-tv
-```
+- **Linux (`jellyfin-tv-linux-x86_64.tar.gz`)** — compiled on Arch Linux `x86_64` (requires the runtime packages above such as `qt6-*`, `mpv`, and `mpvqt`):
+  ```bash
+  tar -xzf jellyfin-tv-linux-x86_64.tar.gz
+  ./jellyfin-tv/jellyfin-tv
+  ```
+- **Windows (`jellyfin-tv-windows-x86_64.zip`)** — fully portable self-contained bundle (no admin or installer needed). Extract anywhere and run `jellyfin-tv.exe`. Config, presets, and cache stay inside the sibling `portable/` folder (or `%LOCALAPPDATA%\jellyfin-tv` if `portable/` is removed). Includes optional **Lossless Scaling** integration in Settings when Lossless Scaling is detected.
 
 ## Build, Test & Install
 
+### Linux / Arch / CachyOS
 ```bash
 meson setup build --buildtype=release
 ninja -C build
 meson test -C build --print-errorlogs
 sudo ninja -C build install
+```
+
+### Windows (Portable via MSYS2 UCRT64)
+```bash
+./scripts/build-windows-portable.sh
 ```
 
 ## Controls (10-Foot / TV Remote)

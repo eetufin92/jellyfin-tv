@@ -9,7 +9,8 @@ Window {
     width: 2560
     height: 1440
     visible: true
-    visibility: Window.FullScreen
+    flags: LosslessScaling.useBorderlessWindow ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
+    visibility: LosslessScaling.useBorderlessWindow ? Window.Maximized : Window.FullScreen
     color: Theme.bgBase
     title: "jellyfin-tv"
 

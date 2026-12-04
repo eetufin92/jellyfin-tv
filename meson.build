@@ -25,11 +25,34 @@ qt6_test_dep = dependency('qt6', modules: ['Test'])
 mpv_dep = dependency('mpv')
 threads_dep = dependency('threads')
 
-mpvqt_lib = cpp.find_library('MpvQt', dirs: ['/usr/lib', '/usr/local/lib'])
-mpvqt_dep = declare_dependency(
-  dependencies: [mpvqt_lib],
-  include_directories: include_directories('/usr/include/MpvQt'),
-)
+mpvqt_dep = dependency('MpvQt', method: 'cmake', modules: ['MpvQt::MpvQt'], required: false)
+if not mpvqt_dep.found()
+  if host_machine.system() == 'windows'
+    mpvqt_lib = cpp.find_library('MpvQt', dirs: [
+      get_option('prefix') / 'lib',
+      'C:/msys64/ucrt64/lib',
+      'C:/msys64/mingw64/lib',
+    ])
+    mpvqt_dep = declare_dependency(
+      dependencies: [mpvqt_lib],
+      include_directories: include_directories(get_option('prefix') / 'include/MpvQt'),
+    )
+  else
+    mpvqt_lib = cpp.find_library('MpvQt', dirs: ['/usr/lib', '/usr/local/lib'])
+    mpvqt_dep = declare_dependency(
+      dependencies: [mpvqt_lib],
+      include_directories: include_directories('/usr/include/MpvQt'),
+    )
+  endif
+endif
+
+platform_deps = []
+if host_machine.system() == 'windows'
+  platform_deps += [
+    cpp.find_library('user32'),
+    cpp.find_library('shell32'),
+  ]
+endif
 
 inc_src = include_directories('src')
 
@@ -42,6 +65,7 @@ moc_headers = [
   'src/player/MpvPlayerItem.hpp',
   'src/player/PlaybackController.hpp',
   'src/system/DisplayModeController.hpp',
+  'src/system/LosslessScalingController.hpp',
 ]
 
 moc_files = qt6.compile_moc(
@@ -64,14 +88,16 @@ core_sources = [
   'src/player/MpvPlayerItem.cpp',
   'src/player/PlaybackController.cpp',
   'src/system/DisplayModeController.cpp',
+  'src/system/LosslessScalingController.cpp',
 ]
 
 executable(
   'jellyfin-tv',
   ['src/main.cpp'] + core_sources + moc_files + res_files,
   include_directories: inc_src,
-  dependencies: [qt6_deps, mpv_dep, mpvqt_dep, threads_dep],
+  dependencies: [qt6_deps, mpv_dep, mpvqt_dep, threads_dep] + platform_deps,
   cpp_args: ['-DJELLYFIN_TV_SHADER_DIR="' + get_option('prefix') / get_option('datadir') / 'jellyfin-tv/shaders"'],
+  win_subsystem: host_machine.system() == 'windows' ? 'windows' : 'console',
   install: true,
 )
 

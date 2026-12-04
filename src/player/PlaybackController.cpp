@@ -2,6 +2,7 @@
 
 #include "MpvPlayerItem.hpp"
 #include "../core/AppConfig.hpp"
+#include "../core/AppPaths.hpp"
 #include "../core/JellyfinClient.hpp"
 
 #include <QDir>
@@ -296,10 +297,11 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
 
     if (resolved.subtitleIsExternal && !resolved.subtitleDeliveryUrl.isEmpty()) {
         // Pre-download selected external subtitle to local file before/as playback opens for instant render
-        QDir().mkpath(QStringLiteral("/tmp/jellyfin-tv-subs"));
+        const QString subDir = AppPaths::subtitleTempDir();
+        QDir().mkpath(subDir);
         const QString ext = resolved.subtitleCodec.isEmpty() ? QStringLiteral("srt") : resolved.subtitleCodec;
-        const QString localSubPath = QStringLiteral("/tmp/jellyfin-tv-subs/%1_%2.%3")
-                                         .arg(m_itemId)
+        const QString localSubPath = QStringLiteral("%1/%2_%3.%4")
+                                         .arg(subDir, m_itemId)
                                          .arg(resolved.jellyfinSubtitleIndex)
                                          .arg(ext);
         const QString subUrl = m_client->buildAuthorizedUrl(resolved.subtitleDeliveryUrl);
@@ -352,7 +354,9 @@ void PlaybackController::preloadExternalSubtitles(const QJsonObject &mediaSource
         const QString codec = s.value(QStringLiteral("Codec")).toString(QStringLiteral("srt"));
         const QString lang = s.value(QStringLiteral("Language")).toString();
         const QString title = s.value(QStringLiteral("Title")).toString();
-        const QString localPath = QStringLiteral("/tmp/jellyfin-tv-subs/%1_%2.%3").arg(m_itemId).arg(idx).arg(codec);
+        const QString subDir = AppPaths::subtitleTempDir();
+        QDir().mkpath(subDir);
+        const QString localPath = QStringLiteral("%1/%2_%3.%4").arg(subDir, m_itemId).arg(idx).arg(codec);
 
         QNetworkRequest req{QUrl(m_client->buildAuthorizedUrl(deliv))};
         req.setRawHeader("Authorization", m_client->authHeaderValue().toUtf8());
