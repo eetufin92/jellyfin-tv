@@ -47,9 +47,10 @@ FocusScope {
         if (focusArea === "episodes" && episodeList.count > 0) {
             if (episodeList.currentIndex < 0) episodeList.currentIndex = 0
             episodeList.forceActiveFocus()
-        } else if (focusArea === "seasons" && seasonRep.count > 0) {
-            var sb = seasonRep.itemAt(Math.min(selectedSeasonIdx, seasonRep.count - 1))
-            if (sb) sb.forceActiveFocus()
+        } else if (focusArea === "seasons" && seasonList.count > 0) {
+            seasonList.currentIndex = Math.max(0, Math.min(selectedSeasonIdx, seasonList.count - 1))
+            seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+            seasonList.forceActiveFocus()
         } else if (focusArea === "chapters" && chapterList.count > 0) {
             chapterList.forceActiveFocus()
         } else {
@@ -81,6 +82,12 @@ FocusScope {
                         }
                     }
                 }
+                seasonList.currentIndex = root.selectedSeasonIdx
+                Qt.callLater(function() {
+                    if (seasonList.count > 0) {
+                        seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                    }
+                })
                 Jellyfin.fetchEpisodes(sId, targetSeasonId)
             }
         }
@@ -350,9 +357,15 @@ FocusScope {
                             Keys.onLeftPressed: if (index > 0) actionRep.itemAt(index - 1).forceActiveFocus()
                             Keys.onRightPressed: if (index + 1 < actionRep.count) actionRep.itemAt(index + 1).forceActiveFocus()
                             Keys.onDownPressed: {
-                                if (seasonRep.count > 0) seasonRep.itemAt(root.selectedSeasonIdx).forceActiveFocus()
-                                else if (episodeList.count > 0) episodeList.forceActiveFocus()
-                                else if (chapterList.count > 0) chapterList.forceActiveFocus()
+                                if (seasonList.count > 0) {
+                                    seasonList.currentIndex = Math.max(0, Math.min(root.selectedSeasonIdx, seasonList.count - 1))
+                                    seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                                    seasonList.forceActiveFocus()
+                                } else if (episodeList.count > 0) {
+                                    episodeList.forceActiveFocus()
+                                } else if (chapterList.count > 0) {
+                                    chapterList.forceActiveFocus()
+                                }
                             }
                             Keys.onReturnPressed: root.triggerAction(modelData)
                             Keys.onEnterPressed: root.triggerAction(modelData)
@@ -388,32 +401,66 @@ FocusScope {
             height: Math.max(Theme.px(200), detailRootCol.height - headerRow.height - Theme.px(24))
             spacing: Theme.px(16)
 
-            Row {
-                spacing: Theme.px(12)
-                Repeater {
-                    id: seasonRep
+            Item {
+                visible: root.seasons.length > 0
+                width: parent.width
+                height: Theme.px(44)
+
+                ListView {
+                    id: seasonList
+                    anchors.fill: parent
+                    orientation: ListView.Horizontal
+                    spacing: Theme.px(12)
+                    clip: true
+                    cacheBuffer: Theme.px(800)
+                    highlightMoveDuration: 65
+                    preferredHighlightBegin: Theme.px(16)
+                    preferredHighlightEnd: Math.max(Theme.px(200), width - Theme.px(48))
+                    highlightRangeMode: ListView.ApplyRange
                     model: root.seasons
-                    onModelChanged: {
-                        if (root.visible && root.focusArea === "seasons") {
+
+                    onActiveFocusChanged: if (activeFocus) root.focusArea = "seasons"
+                    onCountChanged: {
+                        if (root.visible && root.focusArea === "seasons" && count > 0) {
                             Qt.callLater(function() {
-                                if (root.visible && root.focusArea === "seasons" && seasonRep.count > 0) {
-                                    var b = seasonRep.itemAt(Math.min(root.selectedSeasonIdx, seasonRep.count - 1))
-                                    if (b) b.forceActiveFocus()
+                                if (root.visible && root.focusArea === "seasons" && seasonList.count > 0) {
+                                    seasonList.currentIndex = Math.max(0, Math.min(root.selectedSeasonIdx, seasonList.count - 1))
+                                    seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                                    seasonList.forceActiveFocus()
                                 }
                             })
                         }
                     }
 
-                    FocusScope {
-                        id: sBtn
-                        width: sTxt.implicitWidth + Theme.px(32)
-                        height: Theme.px(44)
-                        onActiveFocusChanged: if (activeFocus) root.focusArea = "seasons"
+                    Keys.onUpPressed: root.focusActionAt(root.focusedActionIdx)
+                    Keys.onDownPressed: if (episodeList.count > 0) { root.focusArea = "episodes"; if (episodeList.currentIndex < 0) episodeList.currentIndex = 0; episodeList.forceActiveFocus() }
+                    Keys.onPressed: function(e) {
+                        if (e.key === Qt.Key_Left) {
+                            seasonList.highlightMoveDuration = e.isAutoRepeat ? 0 : 65
+                            if (currentIndex > 0) currentIndex--
+                            e.accepted = true
+                        } else if (e.key === Qt.Key_Right) {
+                            seasonList.highlightMoveDuration = e.isAutoRepeat ? 0 : 65
+                            if (currentIndex + 1 < count) currentIndex++
+                            e.accepted = true
+                        }
+                    }
+                    Keys.onReleased: function(e) {
+                        if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) {
+                            seasonList.highlightMoveDuration = 65
+                        }
+                    }
 
-                        Keys.onUpPressed: root.focusActionAt(root.focusedActionIdx)
-                        Keys.onDownPressed: if (episodeList.count > 0) { root.focusArea = "episodes"; if (episodeList.currentIndex < 0) episodeList.currentIndex = 0; episodeList.forceActiveFocus() }
-                        Keys.onLeftPressed: if (index > 0) seasonRep.itemAt(index - 1).forceActiveFocus()
-                        Keys.onRightPressed: if (index + 1 < seasonRep.count) seasonRep.itemAt(index + 1).forceActiveFocus()
+                    delegate: FocusScope {
+                        id: sBtn
+                        TextMetrics {
+                            id: sMetrics
+                            font.pixelSize: Theme.px(18)
+                            text: modelData.name || ("Season " + (index + 1))
+                        }
+                        width: Math.min(Math.ceil(Math.max(sMetrics.advanceWidth, sMetrics.boundingRect.width)) + Theme.px(36), Math.max(Theme.px(180), seasonList.width - Theme.px(24)))
+                        height: Theme.px(44)
+
                         Keys.onReturnPressed: {
                             root.selectedSeasonIdx = index
                             Jellyfin.fetchEpisodes(root.seriesKey, modelData.id)
@@ -432,20 +479,68 @@ FocusScope {
                             Text {
                                 id: sTxt
                                 anchors.centerIn: parent
-                                text: modelData.name || ("Season " + (index + 1))
+                                width: Math.min(Math.ceil(Math.max(sMetrics.advanceWidth, sMetrics.boundingRect.width)), parent.width - Theme.px(28))
+                                text: sMetrics.text
                                 color: Theme.textPrimary
                                 font.pixelSize: Theme.px(18)
+                                elide: Text.ElideRight
+                                horizontalAlignment: Text.AlignHCenter
                             }
                         }
 
                         MouseArea {
                             anchors.fill: parent
                             onClicked: {
-                                sBtn.forceActiveFocus()
+                                seasonList.currentIndex = index
+                                seasonList.forceActiveFocus()
                                 root.selectedSeasonIdx = index
                                 Jellyfin.fetchEpisodes(root.seriesKey, modelData.id)
                             }
                         }
+                    }
+                }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Theme.px(40)
+                    visible: seasonList.contentWidth > seasonList.width && !seasonList.atXBeginning
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "#ee0b0d13" }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.px(4)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "‹"
+                        color: Theme.textPrimary
+                        font.pixelSize: Theme.px(24)
+                        font.bold: true
+                    }
+                }
+
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Theme.px(40)
+                    visible: seasonList.contentWidth > seasonList.width && !seasonList.atXEnd
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "transparent" }
+                        GradientStop { position: 1.0; color: "#ee0b0d13" }
+                    }
+                    Text {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.px(4)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "›"
+                        color: Theme.textPrimary
+                        font.pixelSize: Theme.px(24)
+                        font.bold: true
                     }
                 }
             }
@@ -453,7 +548,7 @@ FocusScope {
             ListView {
                 id: episodeList
                 width: parent.width
-                height: parent.height - Theme.px(64)
+                height: root.seasons.length > 0 ? parent.height - Theme.px(60) : parent.height
                 onActiveFocusChanged: if (activeFocus) root.focusArea = "episodes"
                 spacing: Theme.px(12)
                 topMargin: Theme.px(6)
@@ -479,8 +574,13 @@ FocusScope {
                         episodeList.highlightMoveDuration = e.isAutoRepeat ? 0 : 65
                         if (currentIndex > 0) currentIndex--
                         else if (!e.isAutoRepeat) {
-                            if (seasonRep.count > 0) seasonRep.itemAt(root.selectedSeasonIdx).forceActiveFocus()
-                            else root.focusFirstButton()
+                            if (seasonList.count > 0) {
+                                seasonList.currentIndex = Math.max(0, Math.min(root.selectedSeasonIdx, seasonList.count - 1))
+                                seasonList.positionViewAtIndex(seasonList.currentIndex, ListView.Contain)
+                                seasonList.forceActiveFocus()
+                            } else {
+                                root.focusFirstButton()
+                            }
                         }
                         e.accepted = true
                     } else if (e.key === Qt.Key_Down) {
