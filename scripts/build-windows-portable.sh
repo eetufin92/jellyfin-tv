@@ -75,27 +75,25 @@ WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || command 
 "$WINDEPLOYQT" \
   --qmldir "$ROOT_DIR/qml" \
   --no-translations \
-  --no-compiler-runtime \
   "$DIST_DIR/jellyfin-tv.exe"
 
-# Copy MpvQt, libmpv, and all transitive MinGW DLLs so it runs anywhere with zero installation
+# Copy MpvQt, libmpv, and all transitive MinGW/Clang DLLs so it runs anywhere with zero installation
 cp -f "$PREFIX"/bin/*MpvQt*.dll "$DIST_DIR/" 2>/dev/null || true
 cp -f "$PREFIX"/bin/libmpv-*.dll "$DIST_DIR/" 2>/dev/null || true
 
 copy_dll_closure() {
-  local prefix_win
-  prefix_win="$(cygpath -m "$PREFIX")"
-  python3 - "$DIST_DIR" "$PREFIX" "$prefix_win" <<'PY'
+  python3 - "$DIST_DIR" "$PREFIX_WIN" <<'PY'
 import os, shutil, subprocess, sys
 from pathlib import Path
 
 dist_dir = Path(sys.argv[1])
-prefix_posix = sys.argv[2].rstrip("/")
-prefix_win = sys.argv[3].rstrip("/").lower()
-bin_dir = Path(prefix_posix) / "bin"
+bin_dir = Path(sys.argv[2].rstrip("/\\")) / "bin"
+
+if not bin_dir.is_dir():
+    raise RuntimeError(f"MSYS2 bin_dir does not exist: {bin_dir}")
 
 seen_bins = set()
-copied = set(p.name.lower() for p in dist_dir.glob("*.dll"))
+copied = {p.name.lower() for p in dist_dir.glob("*.dll")}
 
 while True:
     targets = [p for ext in ("*.exe", "*.dll") for p in dist_dir.rglob(ext) if str(p) not in seen_bins]
@@ -108,23 +106,36 @@ while True:
         for line in out.splitlines():
             if "=>" not in line:
                 continue
-            rhs = line.split("=>", 1)[1].strip()
+            lhs, rhs = (part.strip() for part in line.split("=>", 1))
             dll_path = rhs.split(" (", 1)[0].strip()
             low = dll_path.replace("\\", "/").lower()
-            if low.startswith(prefix_posix.lower() + "/bin/") or low.startswith(prefix_win + "/bin/"):
-                name = os.path.basename(dll_path)
-                if name.lower() not in copied:
-                    src = bin_dir / name
-                    if src.exists():
-                        shutil.copy2(src, dist_dir / name)
-                        copied.add(name.lower())
-                        added_any = True
+            if "/windows/system32/" in low or "/windows/syswow64/" in low or "/windows/winsxs/" in low:
+                continue
+            cand_name = os.path.basename(dll_path) if ("/" in dll_path or "\\" in dll_path) else lhs
+            if not cand_name:
+                continue
+            src = bin_dir / cand_name
+            if src.exists() and cand_name.lower() not in copied:
+                shutil.copy2(src, dist_dir / cand_name)
+                copied.add(cand_name.lower())
+                added_any = True
     if not added_any and all(str(p) in seen_bins for ext in ("*.exe", "*.dll") for p in dist_dir.rglob(ext)):
         break
+
+print(f"Copied/bundled {len(copied)} top-level DLLs from {bin_dir}")
 PY
 }
 
 copy_dll_closure
+echo "==> Verifying bundled DLLs against isolated PATH..."
+(
+  SYSTEM32_POSIX="/c/Windows/System32"
+  if [[ -n "${SYSTEMROOT:-}" ]]; then
+    SYSTEM32_POSIX="$(cygpath -u "$SYSTEMROOT")/System32"
+  fi
+  export PATH="$DIST_DIR:$SYSTEM32_POSIX"
+  ldd "$DIST_DIR/jellyfin-tv.exe" | grep -i "not found" && { echo "ERROR: Unresolved DLLs remain!"; exit 1; } || true
+)
 
 OUT_ZIP="jellyfin-tv-windows-${TARGET_ARCH}.zip"
 echo "==> Creating portable archive ${OUT_ZIP}..."
