@@ -1,0 +1,330 @@
+import QtQuick
+import JellyfinTV 1.0
+
+FocusScope {
+    id: root
+    signal focusTopBar()
+
+    onActiveFocusChanged: {
+        if (activeFocus) {
+            if (settingsList.currentIndex < 0 && settingsModel.count > 0) {
+                settingsList.currentIndex = 0
+            }
+            settingsList.forceActiveFocus()
+        }
+    }
+
+    Component.onCompleted: syncModel(true)
+
+    Connections {
+        target: AppConfig
+        function onConfigChanged() { syncModel(false) }
+    }
+    Connections {
+        target: Presets
+        function onPresetsChanged() { syncModel(false) }
+    }
+    Connections {
+        target: Jellyfin
+        function onHomeUpdated() { syncModel(true) }
+    }
+
+    ListModel {
+        id: settingsModel
+    }
+
+    function buildRows() {
+        var rows = [
+            {
+                rowId: "uiscale",
+                libId: "",
+                title: "UI & Text Size",
+                subtitle: "Adjust overall interface and text scaling for TV viewing distance",
+                value: Math.round(AppConfig.uiScaleMultiplier * 100) + "%"
+            },
+            {
+                rowId: "autoskip",
+                libId: "",
+                title: "Auto-Skip Intro",
+                subtitle: "Automatically skip Intro chapters & MediaSegments",
+                value: AppConfig.autoSkipIntro ? "ON" : "OFF"
+            },
+            {
+                rowId: "autoplay",
+                libId: "",
+                title: "Auto-Play Next Episode",
+                subtitle: "Show Up Next countdown at Outro / end of episode",
+                value: AppConfig.autoPlayNext ? ("ON (" + AppConfig.nextUpCountdownSec + "s)") : "OFF"
+            },
+            {
+                rowId: "countdown",
+                libId: "",
+                title: "Up Next Countdown",
+                subtitle: "Seconds before auto-playing next episode",
+                value: AppConfig.nextUpCountdownSec + "s"
+            },
+            {
+                rowId: "seekstep",
+                libId: "",
+                title: "Seek Step",
+                subtitle: "Left/Right skip interval during playback",
+                value: AppConfig.seekStepSec + "s"
+            },
+            {
+                rowId: "globalpreset",
+                libId: "",
+                title: "Default Stream & Shader Preset",
+                subtitle: "Fallback preset when no library or series override is set",
+                value: Presets.presetName(Presets.globalDefaultId)
+            }
+        ]
+
+        if (DisplayMode.available) {
+            rows.push({
+                rowId: "displaymode",
+                libId: "",
+                title: "TV Refresh-Rate Mode Switching",
+                subtitle: "Cinema Match switches Sway output to match video FPS (4K when Anime4K is active)",
+                value: AppConfig.displayModePolicy === "cinema" ? "Cinema Match" : "Off"
+            })
+            rows.push({
+                rowId: "modedelay",
+                libId: "",
+                title: "Mode Switch Playback Delay",
+                subtitle: "Pause briefly after switching TV resolution/refresh rate so HDMI audio/video syncs",
+                value: AppConfig.modeSwitchDelayMs === 0 ? "Off (0s)" : ((AppConfig.modeSwitchDelayMs / 1000.0).toFixed(1) + "s")
+            })
+        }
+
+        rows.push({
+            rowId: "resample",
+            libId: "",
+            title: "mpv Display Resample Interpolation",
+            subtitle: "Smooths 23.976fps pans when not in 1:1 Cinema Match mode",
+            value: AppConfig.useDisplayResample ? "ON" : "OFF"
+        })
+
+        for (var i = 0; i < Jellyfin.views.length; ++i) {
+            var v = Jellyfin.views[i]
+            var libDef = Presets.libraryDefault(v.id)
+            rows.push({
+                rowId: "libpreset",
+                libId: v.id,
+                title: "Library Preset: " + v.name,
+                subtitle: "Default audio, subtitle & Anime4K shader preset for this library",
+                value: libDef ? Presets.presetName(libDef) : "Use Global Default"
+            })
+        }
+
+        rows.push({
+            rowId: "clearcache",
+            libId: "",
+            title: "Clear Image Cache",
+            subtitle: "Remove cached posters and backdrops from disk",
+            value: "Clear"
+        })
+        rows.push({
+            rowId: "logout",
+            libId: "",
+            title: "Sign Out (" + AppConfig.username + ")",
+            subtitle: "Server: " + AppConfig.serverUrl,
+            value: "Sign Out"
+        })
+        return rows
+    }
+
+    function syncModel(forceRebuild) {
+        var rows = buildRows()
+        if (forceRebuild || settingsModel.count !== rows.length) {
+            var keepIdx = settingsList.currentIndex
+            var keepY = settingsList.contentY
+            settingsModel.clear()
+            for (var i = 0; i < rows.length; ++i) {
+                settingsModel.append(rows[i])
+            }
+            if (keepIdx >= 0 && settingsModel.count > 0) {
+                settingsList.currentIndex = Math.min(keepIdx, settingsModel.count - 1)
+                settingsList.contentY = keepY
+            }
+            return
+        }
+        // Update values in-place so ListView never resets scroll or destroys delegates
+        for (var j = 0; j < rows.length; ++j) {
+            var r = rows[j]
+            var cur = settingsModel.get(j)
+            if (cur.value !== r.value) settingsModel.setProperty(j, "value", r.value)
+            if (cur.title !== r.title) settingsModel.setProperty(j, "title", r.title)
+        }
+    }
+
+    function cyclePresetId(currentId, allowEmpty) {
+        var all = Presets.presets
+        if (!all || all.length === 0) return ""
+        if (currentId === "") return all[0].id
+        for (var i = 0; i < all.length; ++i) {
+            if (all[i].id === currentId) {
+                if (i + 1 < all.length) return all[i + 1].id
+                return allowEmpty ? "" : all[0].id
+            }
+        }
+        return all[0].id
+    }
+
+    function activateRow(row) {
+        if (row.rowId === "uiscale") {
+            var cur = AppConfig.uiScaleMultiplier
+            AppConfig.uiScaleMultiplier = cur < 1.35 ? 1.45 : (cur < 1.55 ? 1.65 : (cur < 1.75 ? 1.85 : 1.25))
+        } else if (row.rowId === "autoskip") {
+            AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
+        } else if (row.rowId === "autoplay") {
+            AppConfig.autoPlayNext = !AppConfig.autoPlayNext
+        } else if (row.rowId === "countdown") {
+            var c = AppConfig.nextUpCountdownSec
+            AppConfig.nextUpCountdownSec = c === 5 ? 10 : (c === 10 ? 15 : 5)
+        } else if (row.rowId === "seekstep") {
+            var s = AppConfig.seekStepSec
+            AppConfig.seekStepSec = s === 5 ? 10 : (s === 10 ? 15 : (s === 15 ? 30 : 5))
+        } else if (row.rowId === "globalpreset") {
+            Presets.globalDefaultId = cyclePresetId(Presets.globalDefaultId, false)
+        } else if (row.rowId === "displaymode") {
+            AppConfig.displayModePolicy = (AppConfig.displayModePolicy === "cinema") ? "off" : "cinema"
+        } else if (row.rowId === "modedelay") {
+            var d = AppConfig.modeSwitchDelayMs
+            var steps = [0, 1000, 1500, 2000, 2500, 3000, 4000, 5000]
+            var next = steps[0]
+            for (var k = 0; k < steps.length; ++k) {
+                if (steps[k] > d) { next = steps[k]; break }
+            }
+            AppConfig.modeSwitchDelayMs = next
+        } else if (row.rowId === "resample") {
+            AppConfig.useDisplayResample = !AppConfig.useDisplayResample
+        } else if (row.rowId === "libpreset") {
+            var nextLib = cyclePresetId(Presets.libraryDefault(row.libId), true)
+            Presets.setLibraryDefault(row.libId, nextLib)
+        } else if (row.rowId === "clearcache") {
+            ImageCache.clearCache()
+        } else if (row.rowId === "logout") {
+            Jellyfin.logout()
+        }
+    }
+
+    Column {
+        anchors.fill: parent
+        anchors.topMargin: Theme.px(116)
+        anchors.leftMargin: Theme.px(80)
+        anchors.rightMargin: Theme.px(80)
+        anchors.bottomMargin: Theme.px(40)
+        spacing: Theme.px(24)
+
+        Text {
+            text: "Settings & Presets"
+            color: Theme.textPrimary
+            font.pixelSize: Theme.px(38)
+            font.bold: true
+        }
+
+        ListView {
+            id: settingsList
+            focus: true
+            width: parent.width
+            height: parent.height - Theme.px(74)
+            spacing: Theme.px(14)
+            topMargin: Theme.px(6)
+            bottomMargin: Theme.px(6)
+            clip: true
+            highlightMoveDuration: 65
+            preferredHighlightBegin: Theme.px(12)
+            preferredHighlightEnd: Math.max(Theme.px(120), height - Theme.px(110))
+            highlightRangeMode: ListView.ApplyRange
+            model: settingsModel
+
+            Keys.onPressed: function(e) {
+                if (e.key === Qt.Key_Up) {
+                    settingsList.highlightMoveDuration = e.isAutoRepeat ? 0 : 65
+                    if (currentIndex > 0) currentIndex--
+                    else if (!e.isAutoRepeat) root.focusTopBar()
+                    e.accepted = true
+                } else if (e.key === Qt.Key_Down) {
+                    settingsList.highlightMoveDuration = e.isAutoRepeat ? 0 : 65
+                    if (currentIndex + 1 < count) currentIndex++
+                    e.accepted = true
+                }
+            }
+            Keys.onReleased: function(e) {
+                if (e.key === Qt.Key_Up || e.key === Qt.Key_Down) {
+                    settingsList.highlightMoveDuration = 65
+                }
+            }
+
+            delegate: FocusScope {
+                id: sRow
+                width: settingsList.width
+                height: Theme.px(88)
+
+                Keys.onReturnPressed: root.activateRow(model)
+                Keys.onEnterPressed: root.activateRow(model)
+                Keys.onSpacePressed: root.activateRow(model)
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.px(4)
+                    anchors.rightMargin: Theme.px(4)
+                    radius: Theme.radiusMd
+                    color: sRow.activeFocus ? Theme.bgElevated : Theme.bgCard
+                    border.color: sRow.activeFocus ? Theme.accentFocusBorder : "#1cffffff"
+                    border.width: sRow.activeFocus ? Theme.px(3) : 1
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.px(28)
+                        anchors.rightMargin: Theme.px(28)
+
+                        Column {
+                            width: parent.width - Theme.px(340)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.px(4)
+                            Text {
+                                text: model.title
+                                color: Theme.textPrimary
+                                font.pixelSize: Theme.px(22)
+                                font.bold: sRow.activeFocus
+                            }
+                            Text {
+                                text: model.subtitle
+                                color: Theme.textSecondary
+                                font.pixelSize: Theme.px(16)
+                                elide: Text.ElideRight
+                                width: parent.width
+                            }
+                        }
+
+                        Rectangle {
+                            width: Theme.px(320)
+                            height: Theme.px(48)
+                            radius: Theme.px(24)
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: sRow.activeFocus ? Theme.accentPrimary : "#22ffffff"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: model.value
+                                color: Theme.textPrimary
+                                font.pixelSize: Theme.px(19)
+                                font.bold: true
+                            }
+                        }
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        settingsList.currentIndex = index
+                        sRow.forceActiveFocus()
+                        root.activateRow(model)
+                    }
+                }
+            }
+        }
+    }
+}

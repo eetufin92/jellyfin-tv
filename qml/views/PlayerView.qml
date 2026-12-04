@@ -1,0 +1,285 @@
+import QtQuick
+import JellyfinTV 1.0
+import "../components"
+
+FocusScope {
+    id: root
+    property bool osdOpen: false
+
+    Component.onCompleted: Playback.attachPlayer(mpvPlayer)
+
+    onActiveFocusChanged: {
+        if (activeFocus) {
+            updateFocusTarget()
+        }
+    }
+
+    function updateFocusTarget() {
+        if (osdOpen) {
+            osd.forceActiveFocus()
+        } else if (Playback.showUpNext) {
+            upNextPlayBtn.forceActiveFocus()
+        } else if (Playback.showSkipButton) {
+            skipIntroBtn.forceActiveFocus()
+        } else {
+            playerKeyCatcher.forceActiveFocus()
+        }
+    }
+
+    Connections {
+        target: Playback
+        function onShowSkipButtonChanged() { updateFocusTarget() }
+        function onShowUpNextChanged() { updateFocusTarget() }
+        function onPlayerOpened() {
+            osdOpen = false
+            updateFocusTarget()
+        }
+        function onPlayerClosed() {
+            DisplayMode.restoreDesktopMode()
+        }
+    }
+
+    function syncDisplayMode() {
+        DisplayMode.updatePlaybackState(mpvPlayer.mediaLoaded,
+                                        mpvPlayer.videoHeight,
+                                        mpvPlayer.containerFps,
+                                        mpvPlayer.shaderProfile)
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#000000"
+    }
+
+    MpvPlayerItem {
+        id: mpvPlayer
+        anchors.fill: parent
+        onMediaLoadedChanged: root.syncDisplayMode()
+        onVideoParamsChanged: root.syncDisplayMode()
+        onShaderProfileChanged: root.syncDisplayMode()
+    }
+
+    // Key handler when OSD is hidden
+    FocusScope {
+        id: playerKeyCatcher
+        anchors.fill: parent
+
+        Keys.onReturnPressed: { root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onEnterPressed: { root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onUpPressed: { root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onDownPressed: { root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onLeftPressed: {
+            if (Playback.showUndoSkipToast) Playback.undoLastSkip()
+            else mpvPlayer.seekRelative(-AppConfig.seekStepSec)
+        }
+        Keys.onRightPressed: mpvPlayer.seekRelative(AppConfig.seekStepSec)
+        Keys.onSpacePressed: mpvPlayer.togglePause()
+        Keys.onBackPressed: Playback.stop()
+        Keys.onEscapePressed: Playback.stop()
+        Keys.onPressed: function(e) {
+            if (e.key === Qt.Key_MediaTogglePlayPause || e.key === Qt.Key_MediaPlay || e.key === Qt.Key_MediaPause) {
+                mpvPlayer.togglePause()
+                e.accepted = true
+            } else if (e.key === Qt.Key_MediaStop) {
+                Playback.stop()
+                e.accepted = true
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                root.osdOpen = !root.osdOpen
+                root.updateFocusTarget()
+            }
+        }
+    }
+
+    // Manual Skip Intro / Segment button (when auto-skip is off or non-Intro segment)
+    FocusScope {
+        id: skipIntroBtn
+        visible: Playback.showSkipButton && !root.osdOpen && !Playback.showUpNext
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.px(56)
+        width: skipTxt.implicitWidth + Theme.px(48)
+        height: Theme.px(62)
+
+        Keys.onReturnPressed: Playback.skipActiveSegment()
+        Keys.onEnterPressed: Playback.skipActiveSegment()
+        Keys.onUpPressed: { root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onBackPressed: Playback.stop()
+        Keys.onEscapePressed: Playback.stop()
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.px(31)
+            color: skipIntroBtn.activeFocus ? Theme.accentPrimary : "#ee161b28"
+            border.color: skipIntroBtn.activeFocus ? Theme.accentFocusBorder : Theme.accentSecondary
+            border.width: Theme.px(3)
+
+            Text {
+                id: skipTxt
+                anchors.centerIn: parent
+                text: "Skip " + (Playback.activeSegmentType || "Intro")
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(22)
+                font.bold: true
+            }
+        }
+        MouseArea { anchors.fill: parent; onClicked: Playback.skipActiveSegment() }
+    }
+
+    // Auto-skip Undo toast
+    Rectangle {
+        visible: Playback.showUndoSkipToast && !root.osdOpen
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.px(56)
+        width: undoRow.implicitWidth + Theme.px(44)
+        height: Theme.px(56)
+        radius: Theme.px(28)
+        color: "#ee141925"
+        border.color: Theme.accentSuccess
+        border.width: 2
+
+        Row {
+            id: undoRow
+            anchors.centerIn: parent
+            spacing: Theme.px(12)
+            Text {
+                text: "Auto-skipped Intro  •  Press Left to Undo"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(19)
+                font.weight: Font.Medium
+            }
+        }
+        MouseArea { anchors.fill: parent; onClicked: Playback.undoLastSkip() }
+    }
+
+    // Up Next Episode card
+    Rectangle {
+        id: upNextCard
+        visible: Playback.showUpNext && !root.osdOpen
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.px(56)
+        width: Theme.px(560)
+        height: Theme.px(210)
+        radius: Theme.radiusLg
+        color: "#f0131722"
+        border.color: Theme.accentPrimary
+        border.width: 2
+
+        Column {
+            anchors.fill: parent
+            anchors.margins: Theme.px(26)
+            spacing: Theme.px(14)
+
+            Text {
+                text: AppConfig.autoPlayNext
+                      ? ("Up Next in " + Playback.upNextCountdown + "s")
+                      : "Up Next"
+                color: Theme.accentSecondary
+                font.pixelSize: Theme.px(18)
+                font.bold: true
+            }
+
+            Text {
+                width: parent.width
+                text: Theme.formatItemSubtitle(Playback.nextEpisode)
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(24)
+                font.bold: true
+                elide: Text.ElideRight
+            }
+
+            Row {
+                spacing: Theme.px(16)
+
+                FocusScope {
+                    id: upNextPlayBtn
+                    width: Theme.px(190)
+                    height: Theme.px(52)
+                    Keys.onRightPressed: upNextCancelBtn.forceActiveFocus()
+                    Keys.onReturnPressed: Playback.playNextEpisode()
+                    Keys.onEnterPressed: Playback.playNextEpisode()
+                    Keys.onBackPressed: Playback.dismissUpNext()
+                    Keys.onEscapePressed: Playback.dismissUpNext()
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.px(26)
+                        color: upNextPlayBtn.activeFocus ? Theme.accentPrimary : Theme.bgElevated
+                        border.color: upNextPlayBtn.activeFocus ? Theme.accentFocusBorder : "transparent"
+                        border.width: Theme.px(3)
+                        Text { anchors.centerIn: parent; text: "▶ Play Now"; color: Theme.textPrimary; font.pixelSize: Theme.px(20); font.bold: true }
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: Playback.playNextEpisode() }
+                }
+
+                FocusScope {
+                    id: upNextCancelBtn
+                    width: Theme.px(150)
+                    height: Theme.px(52)
+                    Keys.onLeftPressed: upNextPlayBtn.forceActiveFocus()
+                    Keys.onReturnPressed: Playback.dismissUpNext()
+                    Keys.onEnterPressed: Playback.dismissUpNext()
+                    Keys.onBackPressed: Playback.dismissUpNext()
+                    Keys.onEscapePressed: Playback.dismissUpNext()
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.px(26)
+                        color: upNextCancelBtn.activeFocus ? Theme.accentDanger : Theme.bgElevated
+                        border.color: upNextCancelBtn.activeFocus ? Theme.accentFocusBorder : "transparent"
+                        border.width: Theme.px(3)
+                        Text { anchors.centerIn: parent; text: "Dismiss"; color: Theme.textPrimary; font.pixelSize: Theme.px(20) }
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: Playback.dismissUpNext() }
+                }
+            }
+        }
+    }
+
+    // Solid black curtain while TV finishes switching mode (hides any pre-switch frame)
+    Rectangle {
+        visible: Playback.waitingForDisplaySync
+        anchors.fill: parent
+        color: "#000000"
+        z: 10
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: syncTxt.implicitWidth + Theme.px(56)
+            height: Theme.px(68)
+            radius: Theme.px(34)
+            color: "#dd121722"
+            border.color: Theme.accentSecondary
+            border.width: 2
+
+            Text {
+                id: syncTxt
+                anchors.centerIn: parent
+                text: DisplayMode.targetMode !== ""
+                      ? ("Switching resolutions (" + DisplayMode.targetMode + ")…")
+                      : "Switching resolutions…"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(24)
+                font.weight: Font.Medium
+            }
+        }
+    }
+
+    PlayerOsd {
+        id: osd
+        anchors.fill: parent
+        playerItem: mpvPlayer
+        osdOpen: root.osdOpen
+        onRequestCloseOsd: {
+            root.osdOpen = false
+            root.updateFocusTarget()
+        }
+        onRequestStopPlayer: Playback.stop()
+    }
+}

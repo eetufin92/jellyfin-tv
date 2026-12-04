@@ -1,0 +1,461 @@
+import QtQuick
+import JellyfinTV 1.0
+
+FocusScope {
+    id: root
+    property var playerItem: null
+    property bool osdOpen: false
+    property string activeDrawer: "" // "", "audio", "sub", "chapters", "preset", "version"
+
+    signal requestCloseOsd()
+    signal requestStopPlayer()
+
+    visible: osdOpen || activeDrawer !== ""
+
+    onOsdOpenChanged: {
+        if (osdOpen && activeDrawer === "") {
+            focusAction(0)
+        }
+    }
+
+    function openDrawer(name) {
+        activeDrawer = name
+        drawerList.forceActiveFocus()
+    }
+
+    function closeDrawer() {
+        activeDrawer = ""
+        focusAction(0)
+    }
+
+    property int actionIndex: 0
+    function focusAction(idx) {
+        var count = actionRepeater.count
+        if (count === 0) return
+        actionIndex = Math.max(0, Math.min(count - 1, idx))
+        var item = actionRepeater.itemAt(actionIndex)
+        if (item) item.forceActiveFocus()
+    }
+
+    readonly property var actionButtons: {
+        var arr = [
+            { id: "playpause", label: (playerItem && playerItem.paused) ? "▶ Play" : "⏸ Pause" },
+            { id: "audio", label: "Audio" },
+            { id: "sub", label: "Subtitles" },
+            { id: "chapters", label: "Chapters (" + Playback.chapters.length + ")" },
+            { id: "shader", label: "Shader: " + (playerItem ? playerItem.shaderProfile : "off") },
+            { id: "preset", label: "Preset" },
+            { id: "autoskip", label: "Auto-Skip: " + (AppConfig.autoSkipIntro ? "ON" : "OFF") }
+        ]
+        if (Playback.hasNextEpisode) {
+            arr.push({ id: "next", label: "Next Ep" })
+        }
+        if (Playback.mediaSources.length > 1) {
+            arr.push({ id: "version", label: "Version" })
+        }
+        arr.push({ id: "stop", label: "Exit" })
+        return arr
+    }
+
+    function triggerAction(id) {
+        var keepIdx = actionIndex
+        if (id === "playpause" && playerItem) {
+            playerItem.togglePause()
+            Qt.callLater(function() { if (root.osdOpen && root.activeDrawer === "") root.focusAction(keepIdx) })
+        } else if (id === "audio") {
+            openDrawer("audio")
+        } else if (id === "sub") {
+            openDrawer("sub")
+        } else if (id === "chapters") {
+            openDrawer("chapters")
+        } else if (id === "shader" && playerItem) {
+            var cur = playerItem.shaderProfile
+            var nxt = cur === "off" ? "anime4k-fast" : (cur === "anime4k-fast" ? "anime4k-hq" : "off")
+            playerItem.setShaderProfile(nxt)
+            Qt.callLater(function() { if (root.osdOpen && root.activeDrawer === "") root.focusAction(keepIdx) })
+        } else if (id === "preset") {
+            openDrawer("preset")
+        } else if (id === "autoskip") {
+            AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
+            Qt.callLater(function() { if (root.osdOpen && root.activeDrawer === "") root.focusAction(keepIdx) })
+        } else if (id === "next") {
+            Playback.playNextEpisode()
+        } else if (id === "version") {
+            openDrawer("version")
+        } else if (id === "stop") {
+            root.requestStopPlayer()
+        }
+    }
+
+    Keys.onBackPressed: {
+        if (activeDrawer !== "") closeDrawer()
+        else requestCloseOsd()
+    }
+    Keys.onEscapePressed: {
+        if (activeDrawer !== "") closeDrawer()
+        else requestCloseOsd()
+    }
+
+    // Bottom gradient + main OSD bar
+    Rectangle {
+        anchors.fill: parent
+        color: "#55000000"
+    }
+
+    Rectangle {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: Theme.px(160)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#dd090b10" }
+            GradientStop { position: 1.0; color: "#00090b10" }
+        }
+
+        Column {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: Theme.px(48)
+            spacing: Theme.px(6)
+
+            Text {
+                text: Playback.title
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(34)
+                font.bold: true
+            }
+            Text {
+                text: Playback.subtitle + (DisplayMode.currentMode ? ("   •   " + DisplayMode.currentMode) : "")
+                color: Theme.textSecondary
+                font.pixelSize: Theme.px(20)
+            }
+        }
+    }
+
+    Rectangle {
+        id: bottomBar
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: Theme.px(260)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#00090b10" }
+            GradientStop { position: 0.35; color: "#cc090b10" }
+            GradientStop { position: 1.0; color: "#f5090b10" }
+        }
+
+        Column {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: Theme.px(48)
+            spacing: Theme.px(22)
+
+            // Seekbar + Chapters + Segment highlights
+            Column {
+                width: parent.width
+                spacing: Theme.px(10)
+
+                Row {
+                    width: parent.width
+                    Text {
+                        text: Theme.formatTime(playerItem ? playerItem.position : 0)
+                        color: Theme.textPrimary
+                        font.pixelSize: Theme.px(20)
+                        font.bold: true
+                    }
+                    Item { width: parent.width - timeLeftW - timeRightW; height: 1
+                        readonly property real timeLeftW: Theme.px(110)
+                        readonly property real timeRightW: Theme.px(110)
+                    }
+                    Text {
+                        text: Theme.formatTime(playerItem ? playerItem.duration : 0)
+                        color: Theme.textSecondary
+                        font.pixelSize: Theme.px(20)
+                    }
+                }
+
+                FocusScope {
+                    id: seekFocus
+                    width: parent.width
+                    height: Theme.px(26)
+
+                    Keys.onLeftPressed: {
+                        if (playerItem) playerItem.seekRelative(-AppConfig.seekStepSec)
+                    }
+                    Keys.onRightPressed: {
+                        if (playerItem) playerItem.seekRelative(AppConfig.seekStepSec)
+                    }
+                    Keys.onDownPressed: root.focusAction(root.actionIndex)
+                    Keys.onReturnPressed: if (playerItem) playerItem.togglePause()
+                    Keys.onEnterPressed: if (playerItem) playerItem.togglePause()
+
+                    Rectangle {
+                        id: trackBg
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: seekFocus.activeFocus ? Theme.px(14) : Theme.px(10)
+                        radius: height / 2
+                        color: "#44ffffff"
+                        border.color: seekFocus.activeFocus ? Theme.accentFocusBorder : "transparent"
+                        border.width: seekFocus.activeFocus ? 2 : 0
+
+                        // Intro / Outro segment overlays
+                        Repeater {
+                            model: Playback.segments
+                            Rectangle {
+                                readonly property real dur: (playerItem && playerItem.duration > 0) ? playerItem.duration : 1
+                                x: Math.max(0, (modelData.startSeconds / dur) * trackBg.width)
+                                width: Math.max(Theme.px(4), ((modelData.endSeconds - modelData.startSeconds) / dur) * trackBg.width)
+                                height: trackBg.height
+                                radius: trackBg.radius
+                                color: modelData.type === "Intro" ? "#aa34d399" : "#aafbbf24"
+                            }
+                        }
+
+                        // Progress fill
+                        Rectangle {
+                            readonly property real dur: (playerItem && playerItem.duration > 0) ? playerItem.duration : 1
+                            readonly property real pos: playerItem ? playerItem.position : 0
+                            width: Math.min(trackBg.width, Math.max(0, (pos / dur) * trackBg.width))
+                            height: trackBg.height
+                            radius: trackBg.radius
+                            color: Theme.accentPrimary
+                        }
+
+                        // Chapter markers (.chapters.txt + embedded)
+                        Repeater {
+                            model: Playback.chapters
+                            Rectangle {
+                                readonly property real dur: (playerItem && playerItem.duration > 0) ? playerItem.duration : 1
+                                x: Math.max(0, Math.min(trackBg.width - 3, (modelData.startSeconds / dur) * trackBg.width))
+                                width: Theme.px(3)
+                                height: trackBg.height + Theme.px(8)
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: "#ddffffff"
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: function(mouse) {
+                            if (playerItem && playerItem.duration > 0) {
+                                playerItem.seekAbsolute((mouse.x / width) * playerItem.duration)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Action bar
+            Flow {
+                width: parent.width
+                spacing: Theme.px(12)
+
+                Repeater {
+                    id: actionRepeater
+                    model: root.actionButtons
+
+                    FocusScope {
+                        id: actBtn
+                        width: actLabel.implicitWidth + Theme.px(34)
+                        height: Theme.px(52)
+
+                        onActiveFocusChanged: {
+                            if (activeFocus) root.actionIndex = index
+                        }
+
+                        Keys.onUpPressed: seekFocus.forceActiveFocus()
+                        Keys.onLeftPressed: if (index > 0) root.focusAction(index - 1)
+                        Keys.onRightPressed: if (index + 1 < actionRepeater.count) root.focusAction(index + 1)
+                        Keys.onReturnPressed: root.triggerAction(modelData.id)
+                        Keys.onEnterPressed: root.triggerAction(modelData.id)
+                        Keys.onSpacePressed: root.triggerAction(modelData.id)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Theme.px(26)
+                            color: actBtn.activeFocus ? Theme.accentPrimary : "#28ffffff"
+                            border.color: actBtn.activeFocus ? Theme.accentFocusBorder : "transparent"
+                            border.width: Theme.px(3)
+
+                            Text {
+                                id: actLabel
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: Theme.textPrimary
+                                font.pixelSize: Theme.px(18)
+                                font.weight: actBtn.activeFocus ? Font.Bold : Font.Medium
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                root.focusAction(index)
+                                root.triggerAction(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Drawer panel (Audio / Subtitles / Chapters / Preset / Version)
+    Rectangle {
+        id: drawerPanel
+        visible: root.activeDrawer !== ""
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Theme.px(560)
+        color: "#f2111520"
+        border.color: "#33ffffff"
+        border.width: 1
+
+        readonly property var drawerItems: {
+            var list = []
+            if (root.activeDrawer === "audio" && playerItem) {
+                for (var i = 0; i < playerItem.audioTracks.length; ++i) {
+                    var t = playerItem.audioTracks[i]
+                    list.push({ kind: "audio", id: t.id, label: t.label, active: t.id === playerItem.currentAid })
+                }
+            } else if (root.activeDrawer === "sub" && playerItem) {
+                list.push({ kind: "sub", id: 0, label: "Off (No Subtitles)", active: playerItem.currentSid === 0 })
+                for (var j = 0; j < playerItem.subtitleTracks.length; ++j) {
+                    var s = playerItem.subtitleTracks[j]
+                    list.push({ kind: "sub", id: s.id, label: s.label, active: s.id === playerItem.currentSid })
+                }
+                list.push({ kind: "subdelay", delta: -0.1, label: "Subtitle Delay -0.1s (Now: " + playerItem.subDelay.toFixed(1) + "s)", active: false })
+                list.push({ kind: "subdelay", delta: 0.1, label: "Subtitle Delay +0.1s (Now: " + playerItem.subDelay.toFixed(1) + "s)", active: false })
+            } else if (root.activeDrawer === "chapters") {
+                for (var c = 0; c < Playback.chapters.length; ++c) {
+                    var ch = Playback.chapters[c]
+                    var cname = ch.name || ("Chapter " + (c + 1))
+                    list.push({ kind: "chapter", idx: c, label: Theme.formatTime(ch.startSeconds) + "  —  " + cname, active: false })
+                }
+            } else if (root.activeDrawer === "preset") {
+                for (var p = 0; p < Presets.presets.length; ++p) {
+                    var pr = Presets.presets[p]
+                    list.push({ kind: "preset_apply", id: pr.id, label: "Apply: " + pr.name, active: pr.id === Playback.activePresetId })
+                    if (Playback.seriesId !== "") {
+                        list.push({ kind: "preset_save", id: pr.id, label: "Apply & Remember for Series: " + pr.name, active: Presets.seriesOverride(Playback.seriesId) === pr.id })
+                    }
+                }
+            } else if (root.activeDrawer === "version") {
+                for (var v = 0; v < Playback.mediaSources.length; ++v) {
+                    var ms = Playback.mediaSources[v]
+                    list.push({ kind: "version", id: ms.id, label: ms.name || ms.container, active: ms.id === Playback.activeMediaSourceId })
+                }
+            }
+            return list
+        }
+
+        Column {
+            anchors.fill: parent
+            anchors.margins: Theme.px(36)
+            spacing: Theme.px(20)
+
+            Text {
+                text: {
+                    if (root.activeDrawer === "audio") return "Audio Tracks"
+                    if (root.activeDrawer === "sub") return "Subtitles"
+                    if (root.activeDrawer === "chapters") return "Chapters"
+                    if (root.activeDrawer === "preset") return "Stream & Shader Presets"
+                    if (root.activeDrawer === "version") return "Media Version"
+                    return ""
+                }
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(30)
+                font.bold: true
+            }
+
+            ListView {
+                id: drawerList
+                width: parent.width
+                height: parent.height - Theme.px(70)
+                spacing: Theme.px(12)
+                clip: true
+                model: drawerPanel.drawerItems
+
+                Keys.onLeftPressed: root.closeDrawer()
+                Keys.onBackPressed: root.closeDrawer()
+                Keys.onEscapePressed: root.closeDrawer()
+
+                delegate: FocusScope {
+                    id: dRow
+                    width: drawerList.width
+                    height: Theme.px(62)
+
+                    function activate() {
+                        if (modelData.kind === "audio" && playerItem) {
+                            playerItem.selectAudioTrack(modelData.id)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "sub" && playerItem) {
+                            playerItem.selectSubtitleTrack(modelData.id)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "subdelay" && playerItem) {
+                            playerItem.setSubDelay(playerItem.subDelay + modelData.delta)
+                        } else if (modelData.kind === "chapter") {
+                            Playback.jumpToChapter(modelData.idx)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "preset_apply") {
+                            Playback.applyPresetNow(modelData.id, false)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "preset_save") {
+                            Playback.applyPresetNow(modelData.id, true)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "version") {
+                            Playback.switchMediaSource(modelData.id)
+                            root.closeDrawer()
+                        }
+                    }
+
+                    Keys.onReturnPressed: activate()
+                    Keys.onEnterPressed: activate()
+                    Keys.onSpacePressed: activate()
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.radiusSm
+                        color: dRow.activeFocus ? Theme.accentPrimary : (modelData.active ? "#3334d399" : Theme.bgElevated)
+                        border.color: dRow.activeFocus ? Theme.accentFocusBorder : "transparent"
+                        border.width: Theme.px(3)
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: Theme.px(18)
+                            anchors.rightMargin: Theme.px(18)
+                            spacing: Theme.px(12)
+
+                            Text {
+                                text: modelData.active ? "●" : " "
+                                color: Theme.accentSuccess
+                                font.pixelSize: Theme.px(18)
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: modelData.label
+                                color: Theme.textPrimary
+                                font.pixelSize: Theme.px(20)
+                                elide: Text.ElideRight
+                                width: parent.width - Theme.px(36)
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            dRow.forceActiveFocus()
+                            dRow.activate()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

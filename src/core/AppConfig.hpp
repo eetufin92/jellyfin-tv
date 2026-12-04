@@ -1,0 +1,103 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+
+class AppConfig : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString serverUrl READ serverUrl WRITE setServerUrl NOTIFY configChanged)
+    Q_PROPERTY(QString accessToken READ accessToken NOTIFY configChanged)
+    Q_PROPERTY(QString userId READ userId NOTIFY configChanged)
+    Q_PROPERTY(QString username READ username NOTIFY configChanged)
+    Q_PROPERTY(QString deviceId READ deviceId CONSTANT)
+    Q_PROPERTY(bool isAuthenticated READ isAuthenticated NOTIFY configChanged)
+
+    Q_PROPERTY(bool autoSkipIntro READ autoSkipIntro WRITE setAutoSkipIntro NOTIFY configChanged)
+    Q_PROPERTY(bool autoPlayNext READ autoPlayNext WRITE setAutoPlayNext NOTIFY configChanged)
+    Q_PROPERTY(int nextUpCountdownSec READ nextUpCountdownSec WRITE setNextUpCountdownSec NOTIFY configChanged)
+    Q_PROPERTY(int seekStepSec READ seekStepSec WRITE setSeekStepSec NOTIFY configChanged)
+    Q_PROPERTY(QString displayModePolicy READ displayModePolicy WRITE setDisplayModePolicy NOTIFY configChanged)
+    Q_PROPERTY(int modeSwitchDelayMs READ modeSwitchDelayMs WRITE setModeSwitchDelayMs NOTIFY configChanged)
+    Q_PROPERTY(bool useDisplayResample READ useDisplayResample WRITE setUseDisplayResample NOTIFY configChanged)
+    Q_PROPERTY(QString introRegex READ introRegex WRITE setIntroRegex NOTIFY configChanged)
+    Q_PROPERTY(QString outroRegex READ outroRegex WRITE setOutroRegex NOTIFY configChanged)
+    Q_PROPERTY(double uiScaleMultiplier READ uiScaleMultiplier WRITE setUiScaleMultiplier NOTIFY configChanged)
+    Q_PROPERTY(bool hideWatchedEpisodes READ hideWatchedEpisodes WRITE setHideWatchedEpisodes NOTIFY configChanged)
+
+public:
+    explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
+
+    QString configFilePath() const;
+
+    QString serverUrl() const { return m_serverUrl; }
+    void setServerUrl(const QString &url);
+
+    QString accessToken() const { return m_accessToken; }
+    QString userId() const { return m_userId; }
+    QString username() const { return m_username; }
+    QString deviceId() const { return m_deviceId; }
+    bool isAuthenticated() const { return !m_serverUrl.isEmpty() && !m_accessToken.isEmpty() && !m_userId.isEmpty(); }
+
+    void setSession(const QString &serverUrl, const QString &accessToken, const QString &userId, const QString &username);
+    Q_INVOKABLE void clearSession();
+
+    bool autoSkipIntro() const { return m_autoSkipIntro; }
+    void setAutoSkipIntro(bool enabled);
+
+    bool autoPlayNext() const { return m_autoPlayNext; }
+    void setAutoPlayNext(bool enabled);
+
+    int nextUpCountdownSec() const { return m_nextUpCountdownSec; }
+    void setNextUpCountdownSec(int seconds);
+
+    int seekStepSec() const { return m_seekStepSec; }
+    void setSeekStepSec(int seconds);
+
+    QString displayModePolicy() const { return m_displayModePolicy; }
+    void setDisplayModePolicy(const QString &policy);
+
+    int modeSwitchDelayMs() const { return m_modeSwitchDelayMs; }
+    void setModeSwitchDelayMs(int delayMs);
+
+    bool useDisplayResample() const { return m_useDisplayResample; }
+    void setUseDisplayResample(bool enabled);
+
+    QString introRegex() const { return m_introRegex; }
+    void setIntroRegex(const QString &pattern);
+
+    QString outroRegex() const { return m_outroRegex; }
+    void setOutroRegex(const QString &pattern);
+
+    double uiScaleMultiplier() const { return m_uiScaleMultiplier; }
+    void setUiScaleMultiplier(double scale);
+
+    bool hideWatchedEpisodes() const { return m_hideWatchedEpisodes; }
+    void setHideWatchedEpisodes(bool hide);
+
+    bool load();
+    bool save() const;
+
+Q_SIGNALS:
+    void configChanged();
+
+private:
+    QString m_configPath;
+    QString m_serverUrl;
+    QString m_accessToken;
+    QString m_userId;
+    QString m_username;
+    QString m_deviceId;
+
+    bool m_autoSkipIntro = true;
+    bool m_autoPlayNext = true;
+    int m_nextUpCountdownSec = 10;
+    int m_seekStepSec = 10;
+    QString m_displayModePolicy = QStringLiteral("cinema");
+    int m_modeSwitchDelayMs = 2000;
+    bool m_useDisplayResample = true;
+    QString m_introRegex = QStringLiteral(R"(^(intro|opening|op)\b)");
+    QString m_outroRegex = QStringLiteral(R"(^(outro|ending|ed|credits)\b)");
+    double m_uiScaleMultiplier = 1.45;
+    bool m_hideWatchedEpisodes = false;
+};

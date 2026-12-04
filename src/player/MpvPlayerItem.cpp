@@ -1,0 +1,378 @@
+#include "MpvPlayerItem.hpp"
+
+#include <MpvController>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QVariantMap>
+
+#ifndef JELLYFIN_TV_SHADER_DIR
+#define JELLYFIN_TV_SHADER_DIR "/usr/local/share/jellyfin-tv/shaders"
+#endif
+
+MpvPlayerItem::MpvPlayerItem(QQuickItem *parent)
+    : MpvAbstractItem(parent)
+{
+    connect(this, &MpvAbstractItem::ready, this, &MpvPlayerItem::onMpvReady);
+    connect(mpvController(), &MpvController::propertyChanged, this, &MpvPlayerItem::onPropertyChanged);
+    connect(mpvController(), &MpvController::fileLoaded, this, &MpvPlayerItem::onFileLoaded);
+    connect(mpvController(), &MpvController::endFile, this, &MpvPlayerItem::onEndFile);
+}
+
+void MpvPlayerItem::onMpvReady()
+{
+    m_ready = true;
+    setProperty(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
+    setProperty(QStringLiteral("ao"), QStringLiteral("pipewire,pulse"));
+    setProperty(QStringLiteral("client-name"), QStringLiteral("jellyfin-tv"));
+    setProperty(QStringLiteral("keep-open"), QStringLiteral("yes"));
+    setProperty(QStringLiteral("sub-auto"), QStringLiteral("no"));
+    setProperty(QStringLiteral("ytdl"), QStringLiteral("no"));
+    setProperty(QStringLiteral("cache"), QStringLiteral("yes"));
+    setProperty(QStringLiteral("demuxer-max-bytes"), QStringLiteral("150MiB"));
+    setProperty(QStringLiteral("demuxer-readahead-secs"), 30);
+    setProperty(QStringLiteral("sub-font-size"), 46);
+    setProperty(QStringLiteral("sub-border-size"), 2.5);
+    setProperty(QStringLiteral("osd-level"), 0);
+    setDisplayResample(m_displayResample);
+    applyShaders();
+
+    observeProperty(QStringLiteral("time-pos"), MPV_FORMAT_DOUBLE);
+    observeProperty(QStringLiteral("duration"), MPV_FORMAT_DOUBLE);
+    observeProperty(QStringLiteral("pause"), MPV_FORMAT_FLAG);
+    observeProperty(QStringLiteral("eof-reached"), MPV_FORMAT_FLAG);
+    observeProperty(QStringLiteral("aid"), MPV_FORMAT_INT64);
+    observeProperty(QStringLiteral("sid"), MPV_FORMAT_INT64);
+    observeProperty(QStringLiteral("video-params/h"), MPV_FORMAT_INT64);
+    observeProperty(QStringLiteral("container-fps"), MPV_FORMAT_DOUBLE);
+    observeProperty(QStringLiteral("track-list"), MPV_FORMAT_NODE);
+
+    if (!m_pendingUrl.isEmpty()) {
+        const QString url = m_pendingUrl;
+        m_pendingUrl.clear();
+        loadMedia(url, m_pendingStart, m_pendingAid, m_pendingSid,
+                  m_pendingExtSubPath, m_pendingExtSubTitle, m_pendingExtSubLang,
+                  m_shaderProfile, m_pendingStartPaused);
+    }
+}
+
+void MpvPlayerItem::loadMedia(const QString &url,
+                              double startSeconds,
+                              int aid,
+                              int sid,
+                              const QString &pendingExternalSubPath,
+                              const QString &pendingExternalSubTitle,
+                              const QString &pendingExternalSubLang,
+                              const QString &shaderProfile,
+                              bool startPaused)
+{
+    m_pendingExtSubPath = pendingExternalSubPath;
+    m_pendingExtSubTitle = pendingExternalSubTitle;
+    m_pendingExtSubLang = pendingExternalSubLang;
+    setShaderProfile(shaderProfile);
+
+    if (!m_ready) {
+        m_pendingUrl = url;
+        m_pendingStart = startSeconds;
+        m_pendingAid = aid;
+        m_pendingSid = sid;
+        m_pendingStartPaused = startPaused;
+        return;
+    }
+
+    m_eofSignaled = false;
+    m_mediaLoaded = false;
+    m_position = startSeconds > 0.0 ? startSeconds : 0.0;
+    m_duration = 0.0;
+    m_videoHeight = 0;
+    m_containerFps = 0.0;
+    Q_EMIT mediaLoadedChanged();
+    Q_EMIT positionChanged();
+    Q_EMIT durationChanged();
+
+    setProperty(QStringLiteral("start"), startSeconds > 0.5 ? startSeconds : 0.0);
+    setProperty(QStringLiteral("aid"), aid > 0 ? QVariant(aid) : QVariant(QStringLiteral("auto")));
+    setProperty(QStringLiteral("sid"), sid > 0 ? QVariant(sid) : QVariant(QStringLiteral("no")));
+    setSubDelay(0.0);
+    setProperty(QStringLiteral("pause"), startPaused);
+
+    command(QStringList{QStringLiteral("loadfile"), url, QStringLiteral("replace")});
+}
+
+void MpvPlayerItem::stopMedia()
+{
+    m_pendingUrl.clear();
+    m_pendingExtSubPath.clear();
+    m_mediaLoaded = false;
+    m_videoHeight = 0;
+    m_containerFps = 0.0;
+    Q_EMIT mediaLoadedChanged();
+    Q_EMIT videoParamsChanged();
+    if (m_ready) {
+        command(QStringList{QStringLiteral("stop")});
+    }
+}
+
+void MpvPlayerItem::togglePause()
+{
+    setPaused(!m_paused);
+}
+
+void MpvPlayerItem::setPaused(bool pause)
+{
+    if (!m_ready) return;
+    setProperty(QStringLiteral("pause"), pause);
+}
+
+void MpvPlayerItem::seekAbsolute(double seconds)
+{
+    if (!m_ready) return;
+    m_eofSignaled = false;
+    command(QStringList{QStringLiteral("seek"), QString::number(qMax(0.0, seconds), 'f', 3), QStringLiteral("absolute")});
+}
+
+void MpvPlayerItem::seekRelative(double deltaSeconds)
+{
+    if (!m_ready) return;
+    m_eofSignaled = false;
+    command(QStringList{QStringLiteral("seek"), QString::number(deltaSeconds, 'f', 3), QStringLiteral("relative")});
+}
+
+void MpvPlayerItem::selectAudioTrack(int aid)
+{
+    if (!m_ready) return;
+    setProperty(QStringLiteral("aid"), aid > 0 ? QVariant(aid) : QVariant(QStringLiteral("auto")));
+}
+
+void MpvPlayerItem::selectSubtitleTrack(int sid)
+{
+    if (!m_ready) return;
+    setProperty(QStringLiteral("sid"), sid > 0 ? QVariant(sid) : QVariant(QStringLiteral("no")));
+}
+
+void MpvPlayerItem::addExternalSubtitle(const QString &localPath, const QString &title, const QString &lang, bool select)
+{
+    if (!m_ready || localPath.isEmpty()) return;
+    QStringList args{
+        QStringLiteral("sub-add"),
+        localPath,
+        select ? QStringLiteral("select") : QStringLiteral("cached"),
+    };
+    if (!title.isEmpty() || !lang.isEmpty()) {
+        args.append(title.isEmpty() ? lang : title);
+        if (!lang.isEmpty()) {
+            args.append(lang);
+        }
+    }
+    command(args);
+}
+
+void MpvPlayerItem::setSubDelay(double seconds)
+{
+    if (qFuzzyCompare(m_subDelay + 100.0, seconds + 100.0)) return;
+    m_subDelay = seconds;
+    if (m_ready) {
+        setProperty(QStringLiteral("sub-delay"), m_subDelay);
+    }
+    Q_EMIT subDelayChanged();
+}
+
+void MpvPlayerItem::setShaderProfile(const QString &profile)
+{
+    const QString norm = (profile == QStringLiteral("anime4k-fast") || profile == QStringLiteral("anime4k-hq"))
+                             ? profile
+                             : QStringLiteral("off");
+    if (m_shaderProfile == norm && m_ready) return;
+    m_shaderProfile = norm;
+    applyShaders();
+    Q_EMIT shaderProfileChanged();
+}
+
+void MpvPlayerItem::setDisplayResample(bool enabled)
+{
+    m_displayResample = enabled;
+    if (!m_ready) return;
+    if (enabled) {
+        setProperty(QStringLiteral("video-sync"), QStringLiteral("display-resample"));
+        setProperty(QStringLiteral("interpolation"), true);
+        setProperty(QStringLiteral("tscale"), QStringLiteral("oversample"));
+    } else {
+        setProperty(QStringLiteral("video-sync"), QStringLiteral("audio"));
+        setProperty(QStringLiteral("interpolation"), false);
+    }
+}
+
+QString MpvPlayerItem::resolveShaderDirectory() const
+{
+    const QStringList candidates{
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/jellyfin-tv/shaders"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/shaders"),
+        QStringLiteral(JELLYFIN_TV_SHADER_DIR),
+    };
+    for (const QString &dir : candidates) {
+        if (QFileInfo::exists(dir + QStringLiteral("/Anime4K_Clamp_Highlights.glsl"))) {
+            return dir;
+        }
+    }
+    return {};
+}
+
+QStringList MpvPlayerItem::shaderFilesForProfile(const QString &profile) const
+{
+    if (profile == QStringLiteral("off")) {
+        return {};
+    }
+    const QString dir = resolveShaderDirectory();
+    if (dir.isEmpty()) {
+        return {};
+    }
+    if (profile == QStringLiteral("anime4k-fast")) {
+        return {
+            dir + QStringLiteral("/Anime4K_Clamp_Highlights.glsl"),
+            dir + QStringLiteral("/Anime4K_Restore_CNN_S.glsl"),
+            dir + QStringLiteral("/Anime4K_Upscale_CNN_x2_S.glsl"),
+            dir + QStringLiteral("/Anime4K_AutoDownscalePre_x2.glsl"),
+            dir + QStringLiteral("/Anime4K_Upscale_CNN_x2_S.glsl"),
+        };
+    }
+    // anime4k-hq
+    return {
+        dir + QStringLiteral("/Anime4K_Clamp_Highlights.glsl"),
+        dir + QStringLiteral("/Anime4K_Restore_CNN_M.glsl"),
+        dir + QStringLiteral("/Anime4K_Upscale_CNN_x2_M.glsl"),
+        dir + QStringLiteral("/Anime4K_AutoDownscalePre_x2.glsl"),
+        dir + QStringLiteral("/Anime4K_AutoDownscalePre_x4.glsl"),
+        dir + QStringLiteral("/Anime4K_Upscale_CNN_x2_S.glsl"),
+    };
+}
+
+void MpvPlayerItem::applyShaders()
+{
+    if (!m_ready) return;
+    const QStringList files = shaderFilesForProfile(m_shaderProfile);
+    setProperty(QStringLiteral("glsl-shaders"), files.join(QLatin1Char(':')));
+}
+
+void MpvPlayerItem::onFileLoaded()
+{
+    m_mediaLoaded = true;
+    m_eofSignaled = false;
+    Q_EMIT mediaLoadedChanged();
+
+    if (!m_pendingExtSubPath.isEmpty()) {
+        const QString path = m_pendingExtSubPath;
+        const QString title = m_pendingExtSubTitle;
+        const QString lang = m_pendingExtSubLang;
+        m_pendingExtSubPath.clear();
+        m_pendingExtSubTitle.clear();
+        m_pendingExtSubLang.clear();
+        addExternalSubtitle(path, title, lang, true);
+    }
+
+    Q_EMIT playbackReady();
+}
+
+void MpvPlayerItem::onEndFile(const QString &reason)
+{
+    if (reason == QStringLiteral("eof") && !m_eofSignaled) {
+        m_eofSignaled = true;
+        Q_EMIT playbackFinished();
+    }
+}
+
+void MpvPlayerItem::onPropertyChanged(const QString &property, const QVariant &value)
+{
+    if (property == QStringLiteral("time-pos")) {
+        const double v = value.toDouble();
+        if (!qFuzzyCompare(m_position + 1.0, v + 1.0)) {
+            m_position = v;
+            Q_EMIT positionChanged();
+        }
+    } else if (property == QStringLiteral("duration")) {
+        const double v = value.toDouble();
+        if (!qFuzzyCompare(m_duration + 1.0, v + 1.0)) {
+            m_duration = v;
+            Q_EMIT durationChanged();
+        }
+    } else if (property == QStringLiteral("pause")) {
+        const bool p = value.toBool();
+        if (m_paused != p) {
+            m_paused = p;
+            Q_EMIT pausedChanged();
+        }
+    } else if (property == QStringLiteral("eof-reached")) {
+        if (value.toBool() && m_mediaLoaded && !m_eofSignaled) {
+            m_eofSignaled = true;
+            Q_EMIT playbackFinished();
+        }
+    } else if (property == QStringLiteral("video-params/h")) {
+        const int h = value.toInt();
+        if (m_videoHeight != h) {
+            m_videoHeight = h;
+            Q_EMIT videoParamsChanged();
+        }
+    } else if (property == QStringLiteral("container-fps")) {
+        const double fps = value.toDouble();
+        if (!qFuzzyCompare(m_containerFps + 1.0, fps + 1.0)) {
+            m_containerFps = fps;
+            Q_EMIT videoParamsChanged();
+        }
+    } else if (property == QStringLiteral("aid")) {
+        const int aid = value.toInt();
+        if (m_currentAid != aid) {
+            m_currentAid = aid;
+            Q_EMIT tracksChanged();
+        }
+    } else if (property == QStringLiteral("sid")) {
+        const int sid = value.toInt();
+        if (m_currentSid != sid) {
+            m_currentSid = sid;
+            Q_EMIT tracksChanged();
+        }
+    } else if (property == QStringLiteral("track-list")) {
+        rebuildTrackLists(value.toList());
+    }
+}
+
+void MpvPlayerItem::rebuildTrackLists(const QVariantList &rawTracks)
+{
+    QVariantList audios;
+    QVariantList subs;
+    for (const QVariant &tv : rawTracks) {
+        const QVariantMap t = tv.toMap();
+        const QString type = t.value(QStringLiteral("type")).toString();
+        const int id = t.value(QStringLiteral("id")).toInt();
+        const QString lang = t.value(QStringLiteral("lang")).toString();
+        const QString title = t.value(QStringLiteral("title")).toString();
+        const QString codec = t.value(QStringLiteral("codec")).toString();
+        const bool selected = t.value(QStringLiteral("selected")).toBool();
+
+        QString label = title;
+        if (label.isEmpty()) label = lang.isEmpty() ? QStringLiteral("Track %1").arg(id) : lang.toUpper();
+        else if (!lang.isEmpty() && !label.contains(lang, Qt::CaseInsensitive)) {
+            label = QStringLiteral("%1 (%2)").arg(label, lang.toUpper());
+        }
+        if (!codec.isEmpty()) {
+            label += QStringLiteral(" [%1]").arg(codec.toUpper());
+        }
+
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), id);
+        item.insert(QStringLiteral("label"), label);
+        item.insert(QStringLiteral("lang"), lang);
+        item.insert(QStringLiteral("selected"), selected);
+
+        if (type == QStringLiteral("audio")) {
+            audios.append(item);
+            if (selected) m_currentAid = id;
+        } else if (type == QStringLiteral("sub")) {
+            subs.append(item);
+            if (selected) m_currentSid = id;
+        }
+    }
+    m_audioTracks = audios;
+    m_subtitleTracks = subs;
+    Q_EMIT tracksChanged();
+}

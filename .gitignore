@@ -1,0 +1,6 @@
+build/
+build-*/
+.cache/
+*.user
+*.autosave
+.DS_Store

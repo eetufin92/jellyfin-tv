@@ -1,0 +1,233 @@
+#include "AppConfig.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+#include <QUuid>
+
+AppConfig::AppConfig(const QString &configPath, QObject *parent)
+    : QObject(parent)
+    , m_configPath(configPath)
+{
+    if (m_configPath.isEmpty()) {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+                            + QStringLiteral("/jellyfin-tv");
+        m_configPath = dir + QStringLiteral("/config.json");
+    }
+    load();
+}
+
+QString AppConfig::configFilePath() const
+{
+    return m_configPath;
+}
+
+static QString normalizeUrl(const QString &raw)
+{
+    QString u = raw.trimmed();
+    while (u.endsWith(QLatin1Char('/'))) {
+        u.chop(1);
+    }
+    if (!u.isEmpty() && !u.startsWith(QStringLiteral("http://")) && !u.startsWith(QStringLiteral("https://"))) {
+        u.prepend(QStringLiteral("http://"));
+    }
+    return u;
+}
+
+void AppConfig::setServerUrl(const QString &url)
+{
+    const QString norm = normalizeUrl(url);
+    if (m_serverUrl == norm) {
+        return;
+    }
+    m_serverUrl = norm;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setSession(const QString &serverUrl, const QString &accessToken, const QString &userId, const QString &username)
+{
+    m_serverUrl = normalizeUrl(serverUrl);
+    m_accessToken = accessToken;
+    m_userId = userId;
+    m_username = username;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::clearSession()
+{
+    m_accessToken.clear();
+    m_userId.clear();
+    m_username.clear();
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setAutoSkipIntro(bool enabled)
+{
+    if (m_autoSkipIntro == enabled) return;
+    m_autoSkipIntro = enabled;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setAutoPlayNext(bool enabled)
+{
+    if (m_autoPlayNext == enabled) return;
+    m_autoPlayNext = enabled;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setNextUpCountdownSec(int seconds)
+{
+    const int clamped = qBound(3, seconds, 30);
+    if (m_nextUpCountdownSec == clamped) return;
+    m_nextUpCountdownSec = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setSeekStepSec(int seconds)
+{
+    const int clamped = qBound(5, seconds, 60);
+    if (m_seekStepSec == clamped) return;
+    m_seekStepSec = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayModePolicy(const QString &policy)
+{
+    const QString clean = (policy == QStringLiteral("off")) ? QStringLiteral("off") : QStringLiteral("cinema");
+    if (m_displayModePolicy == clean) return;
+    m_displayModePolicy = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setModeSwitchDelayMs(int delayMs)
+{
+    const int clamped = qBound(0, delayMs, 10000);
+    if (m_modeSwitchDelayMs == clamped) return;
+    m_modeSwitchDelayMs = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setUseDisplayResample(bool enabled)
+{
+    if (m_useDisplayResample == enabled) return;
+    m_useDisplayResample = enabled;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setIntroRegex(const QString &pattern)
+{
+    if (m_introRegex == pattern) return;
+    m_introRegex = pattern;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setOutroRegex(const QString &pattern)
+{
+    if (m_outroRegex == pattern) return;
+    m_outroRegex = pattern;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setUiScaleMultiplier(double scale)
+{
+    const double clamped = qBound(1.0, scale, 2.0);
+    if (qFuzzyCompare(m_uiScaleMultiplier, clamped)) return;
+    m_uiScaleMultiplier = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setHideWatchedEpisodes(bool hide)
+{
+    if (m_hideWatchedEpisodes == hide) return;
+    m_hideWatchedEpisodes = hide;
+    save();
+    Q_EMIT configChanged();
+}
+
+bool AppConfig::load()
+{
+    QFile file(m_configPath);
+    if (!file.exists()) {
+        m_deviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        return save();
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_deviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        return false;
+    }
+
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    const QJsonObject obj = doc.object();
+
+    m_serverUrl = normalizeUrl(obj.value(QStringLiteral("serverUrl")).toString());
+    m_accessToken = obj.value(QStringLiteral("accessToken")).toString();
+    m_userId = obj.value(QStringLiteral("userId")).toString();
+    m_username = obj.value(QStringLiteral("username")).toString();
+    m_deviceId = obj.value(QStringLiteral("deviceId")).toString();
+    if (m_deviceId.isEmpty()) {
+        m_deviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+
+    m_autoSkipIntro = obj.value(QStringLiteral("autoSkipIntro")).toBool(true);
+    m_autoPlayNext = obj.value(QStringLiteral("autoPlayNext")).toBool(true);
+    m_nextUpCountdownSec = qBound(3, obj.value(QStringLiteral("nextUpCountdownSec")).toInt(10), 30);
+    m_seekStepSec = qBound(5, obj.value(QStringLiteral("seekStepSec")).toInt(10), 60);
+    m_displayModePolicy = obj.value(QStringLiteral("displayModePolicy")).toString(QStringLiteral("cinema"));
+    if (m_displayModePolicy != QStringLiteral("off")) {
+        m_displayModePolicy = QStringLiteral("cinema");
+    }
+    m_modeSwitchDelayMs = qBound(0, obj.value(QStringLiteral("modeSwitchDelayMs")).toInt(2000), 10000);
+    m_useDisplayResample = obj.value(QStringLiteral("useDisplayResample")).toBool(true);
+    m_introRegex = obj.value(QStringLiteral("introRegex")).toString(m_introRegex);
+    m_outroRegex = obj.value(QStringLiteral("outroRegex")).toString(m_outroRegex);
+    m_uiScaleMultiplier = qBound(1.0, obj.value(QStringLiteral("uiScaleMultiplier")).toDouble(1.45), 2.0);
+    m_hideWatchedEpisodes = obj.value(QStringLiteral("hideWatchedEpisodes")).toBool(false);
+    return true;
+}
+
+bool AppConfig::save() const
+{
+    const QFileInfo fi(m_configPath);
+    QDir().mkpath(fi.absolutePath());
+
+    QJsonObject obj;
+    obj.insert(QStringLiteral("serverUrl"), m_serverUrl);
+    obj.insert(QStringLiteral("accessToken"), m_accessToken);
+    obj.insert(QStringLiteral("userId"), m_userId);
+    obj.insert(QStringLiteral("username"), m_username);
+    obj.insert(QStringLiteral("deviceId"), m_deviceId);
+    obj.insert(QStringLiteral("autoSkipIntro"), m_autoSkipIntro);
+    obj.insert(QStringLiteral("autoPlayNext"), m_autoPlayNext);
+    obj.insert(QStringLiteral("nextUpCountdownSec"), m_nextUpCountdownSec);
+    obj.insert(QStringLiteral("seekStepSec"), m_seekStepSec);
+    obj.insert(QStringLiteral("displayModePolicy"), m_displayModePolicy);
+    obj.insert(QStringLiteral("modeSwitchDelayMs"), m_modeSwitchDelayMs);
+    obj.insert(QStringLiteral("useDisplayResample"), m_useDisplayResample);
+    obj.insert(QStringLiteral("introRegex"), m_introRegex);
+    obj.insert(QStringLiteral("outroRegex"), m_outroRegex);
+    obj.insert(QStringLiteral("uiScaleMultiplier"), m_uiScaleMultiplier);
+    obj.insert(QStringLiteral("hideWatchedEpisodes"), m_hideWatchedEpisodes);
+
+    QFile file(m_configPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+    return true;
+}
