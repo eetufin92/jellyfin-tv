@@ -1,5 +1,7 @@
 build/
 build-*/
+dist/
+*.tar.gz*
 .cache/
 *.user
 *.autosave

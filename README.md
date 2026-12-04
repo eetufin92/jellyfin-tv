@@ -24,6 +24,15 @@ On Arch / CachyOS:
 sudo pacman -S meson ninja pkgconf qt6-base qt6-declarative qt6-websockets qt6-svg qt6-imageformats mpv mpvqt
 ```
 
+## Prebuilt Releases
+
+Prebuilt `jellyfin-tv-linux-x86_64.tar.gz` archives are published on [GitHub Releases](https://github.com/eetufin92/jellyfin-tv/releases) (compiled on Arch Linux `x86_64`; requires the runtime packages above such as `qt6-*`, `mpv`, and `mpvqt`):
+
+```bash
+tar -xzf jellyfin-tv-linux-x86_64.tar.gz
+./jellyfin-tv/jellyfin-tv
+```
+
 ## Build, Test & Install
 
 ```bash

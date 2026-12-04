@@ -1,0 +1,76 @@
+name: Release CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: Release
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate Changelog
+        id: changelog
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          echo "CHANGES<<EOF" >> $GITHUB_OUTPUT
+          if [ -z "$PREVIOUS_TAG" ]; then
+            git log --pretty=format:"* %s (%h)" HEAD >> $GITHUB_OUTPUT
+          else
+            git log --pretty=format:"* %s (%h)" $PREVIOUS_TAG..HEAD >> $GITHUB_OUTPUT
+          fi
+          echo "" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Build, Test & Package (Arch Linux x86_64)
+        run: |
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/src" \
+            -w /src \
+            archlinux:latest \
+            bash -euxo pipefail -c '
+              pacman -Sy --noconfirm --needed archlinux-keyring
+              pacman -Syu --noconfirm --needed base-devel meson ninja pkgconf qt6-base qt6-declarative qt6-websockets qt6-svg qt6-imageformats mpv mpvqt
+              meson setup build-ci --buildtype=release --prefix=/usr/local
+              ninja -C build-ci
+              QT_QPA_PLATFORM=offscreen meson test -C build-ci --print-errorlogs
+              mkdir -p dist/jellyfin-tv/shaders
+              install -m 755 build-ci/jellyfin-tv dist/jellyfin-tv/jellyfin-tv
+              install -m 644 shaders/*.glsl dist/jellyfin-tv/shaders/
+              install -m 644 LICENSE README.md dist/jellyfin-tv/
+              install -m 644 deploy/kiosk-jellyfin.service dist/jellyfin-tv/
+              tar --owner=0 --group=0 -C dist -czf jellyfin-tv-linux-x86_64.tar.gz jellyfin-tv
+              sha256sum jellyfin-tv-linux-x86_64.tar.gz > jellyfin-tv-linux-x86_64.tar.gz.sha256
+              chmod 644 jellyfin-tv-linux-x86_64.tar.gz jellyfin-tv-linux-x86_64.tar.gz.sha256
+              rm -rf build-ci dist
+            '
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jellyfin-tv-linux-x86_64
+          path: jellyfin-tv-linux-x86_64.tar.gz*
+
+      - name: Create Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Release v${{ github.run_number }}
+          body: |
+            ### Changes in this release:
+            ${{ steps.changelog.outputs.CHANGES }}
+          files: jellyfin-tv-linux-x86_64.tar.gz*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
