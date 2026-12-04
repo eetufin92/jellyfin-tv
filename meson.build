@@ -92,9 +92,18 @@ core_sources = [
   'src/system/LosslessScalingController.cpp',
 ]
 
+win_res = []
+if host_machine.system() == 'windows'
+  windows = import('windows')
+  win_res = windows.compile_resources(
+    'resources/jellyfin-tv.rc',
+    depend_files: ['resources/jellyfin-tv.ico'],
+  )
+endif
+
 executable(
   'jellyfin-tv',
-  ['src/main.cpp'] + core_sources + moc_files + res_files,
+  ['src/main.cpp'] + core_sources + moc_files + res_files + win_res,
   include_directories: inc_src,
   dependencies: [qt6_deps, mpv_dep, mpvqt_dep, threads_dep] + platform_deps,
   cpp_args: ['-DJELLYFIN_TV_SHADER_DIR="' + get_option('prefix') / get_option('datadir') / 'jellyfin-tv/shaders"'],

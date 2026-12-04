@@ -17,5 +17,6 @@
     <file>qml/views/DetailView.qml</file>
     <file>qml/views/PlayerView.qml</file>
     <file>qml/views/SettingsView.qml</file>
+    <file>resources/jellyfin-tv.png</file>
   </qresource>
 </RCC>

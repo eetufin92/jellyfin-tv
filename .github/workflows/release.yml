@@ -2,7 +2,7 @@ name: Release CI
 
 on:
   push:
-    branches: [ "main", "test/**" ]
+    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -97,6 +97,7 @@ jobs:
           install: >-
             mingw-w64-clang-aarch64-clang
             mingw-w64-clang-aarch64-lld
+            mingw-w64-clang-aarch64-llvm-tools
             mingw-w64-clang-aarch64-meson
             mingw-w64-clang-aarch64-ninja
             mingw-w64-clang-aarch64-cmake

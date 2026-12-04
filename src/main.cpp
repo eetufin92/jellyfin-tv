@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QMutex>
 #include <QMutexLocker>
@@ -141,6 +142,7 @@ int main(int argc, char *argv[])
 
     app.setApplicationName(QStringLiteral("jellyfin-tv"));
     app.setOrganizationName(QStringLiteral("jellyfin-tv"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/JellyfinTV/resources/jellyfin-tv.png")));
 #ifdef Q_OS_LINUX
     app.setDesktopFileName(QStringLiteral("jellyfin-tv"));
 #endif

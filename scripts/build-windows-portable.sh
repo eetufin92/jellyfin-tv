@@ -17,7 +17,7 @@ elif [[ "${MSYSTEM:-UCRT64}" == "CLANGARM64" ]]; then
   PREFIX="${MINGW_PREFIX:-/clangarm64}"
   PKG_PREFIX="mingw-w64-clang-aarch64"
   TARGET_ARCH="arm64"
-  COMPILER_PKGS=("${PKG_PREFIX}-clang" "${PKG_PREFIX}-lld")
+  COMPILER_PKGS=("${PKG_PREFIX}-clang" "${PKG_PREFIX}-lld" "${PKG_PREFIX}-llvm-tools")
 fi
 PREFIX_WIN="$(cygpath -m "$PREFIX" 2>/dev/null || echo "$PREFIX")"
 export CMAKE_PREFIX_PATH="${PREFIX_WIN}${CMAKE_PREFIX_PATH:+;$CMAKE_PREFIX_PATH}"
@@ -57,9 +57,18 @@ if [[ ! -f "${PREFIX}/include/MpvQt/MpvAbstractItem" ]]; then
 fi
 
 echo "==> Configuring and building jellyfin-tv..."
-rm -rf build-win dist
-meson setup build-win --prefix="$PREFIX_WIN" --buildtype=release
+rm -rf build-win build-win-native.ini dist
+MESON_ARGS=(--prefix="$PREFIX_WIN" --buildtype=release)
+if [[ "$TARGET_ARCH" == "arm64" ]] && ! command -v windres >/dev/null 2>&1 && command -v llvm-windres >/dev/null 2>&1; then
+  cat > build-win-native.ini <<'EOF'
+[binaries]
+windres = 'llvm-windres'
+EOF
+  MESON_ARGS+=(--native-file build-win-native.ini)
+fi
+meson setup build-win "${MESON_ARGS[@]}"
 ninja -C build-win
+rm -f build-win-native.ini
 
 echo "==> Running unit tests..."
 QT_QPA_PLATFORM=offscreen meson test -C build-win --print-errorlogs
