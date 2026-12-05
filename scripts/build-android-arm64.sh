@@ -97,6 +97,24 @@ if [[ -z "$APK_PATH" || ! -f "$APK_PATH" ]]; then
   exit 1
 fi
 
-cp -f "$APK_PATH" "$ROOT_DIR/jellyfin-tv-android-arm64.apk"
-sha256sum "$ROOT_DIR/jellyfin-tv-android-arm64.apk" > "$ROOT_DIR/jellyfin-tv-android-arm64.apk.sha256"
-echo "==> Built: $ROOT_DIR/jellyfin-tv-android-arm64.apk"
+OUT_APK="$ROOT_DIR/jellyfin-tv-android-arm64.apk"
+if [[ "$APK_PATH" == *-unsigned.apk ]]; then
+  echo "==> Signing release APK with debug/dev keystore for sideloading..."
+  ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -r | head -n 1)"
+  APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -r | head -n 1)"
+  ALIGNED_APK="$WORK_DIR/aligned.apk"
+  KEYSTORE="$WORK_DIR/dev-debug.keystore"
+  if [[ ! -f "$KEYSTORE" ]]; then
+    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android \
+      -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+  fi
+  "$ZIPALIGN" -f -p 4 "$APK_PATH" "$ALIGNED_APK"
+  "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
+    --out "$OUT_APK" "$ALIGNED_APK"
+  rm -f "$ALIGNED_APK"
+else
+  cp -f "$APK_PATH" "$OUT_APK"
+fi
+
+sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
+echo "==> Built: $OUT_APK"
