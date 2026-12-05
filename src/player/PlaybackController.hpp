@@ -88,6 +88,7 @@ public Q_SLOTS:
     Q_INVOKABLE void dismissUpNext();
     Q_INVOKABLE void jumpToChapter(int index);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void setKeepScreenOn(bool on);
 
 Q_SIGNALS:
     void stateChanged();

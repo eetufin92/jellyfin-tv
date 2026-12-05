@@ -10,9 +10,17 @@ Window {
     height: 1440
     visible: true
     flags: LosslessScaling.useBorderlessWindow ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
-    visibility: LosslessScaling.useBorderlessWindow ? Window.Maximized : Window.FullScreen
+    visibility: Qt.platform.os === "android" ? Window.FullScreen : (LosslessScaling.useBorderlessWindow ? Window.Maximized : Window.FullScreen)
     color: Theme.bgBase
     title: "jellyfin-tv"
+
+    onClosing: function(close) {
+        if (Qt.platform.os === "android"
+                && (contextMenu.opened || (currentRoute !== "home" && currentRoute !== "login"))) {
+            close.accepted = false
+            goBack()
+        }
+    }
 
     function updateScale() {
         Theme.baseScale = Math.max(0.5, height / 1440.0)

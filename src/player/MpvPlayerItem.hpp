@@ -57,6 +57,7 @@ public:
     Q_INVOKABLE void setSubDelay(double seconds);
     Q_INVOKABLE void setShaderProfile(const QString &profile);
     Q_INVOKABLE void setDisplayResample(bool enabled);
+    Q_INVOKABLE void setHdrToneMapping(const QString &mode);
 
 Q_SIGNALS:
     void positionChanged();
@@ -95,6 +96,7 @@ private:
     double m_subDelay = 0.0;
     QString m_shaderProfile = QStringLiteral("off");
     bool m_displayResample = true;
+    QString m_hdrToneMapping = QStringLiteral("auto");
 
     QString m_pendingUrl;
     double m_pendingStart = 0.0;

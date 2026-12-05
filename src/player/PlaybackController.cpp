@@ -13,6 +13,11 @@
 #include <QUrl>
 #include <QUuid>
 
+#ifdef Q_OS_ANDROID
+#include <QCoreApplication>
+#include <QJniObject>
+#endif
+
 PlaybackController::PlaybackController(AppConfig *config,
                                        JellyfinClient *client,
                                        PresetManager *presets,
@@ -63,6 +68,14 @@ PlaybackController::PlaybackController(AppConfig *config,
             m_player->setPaused(false);
         }
     });
+
+    if (m_config) {
+        connect(m_config, &AppConfig::configChanged, this, [this]() {
+            if (m_player) {
+                m_player->setHdrToneMapping(m_config->hdrToneMapping());
+            }
+        });
+    }
 }
 
 void PlaybackController::attachPlayer(MpvPlayerItem *player)
@@ -70,6 +83,10 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
     if (m_player == player) return;
     m_player = player;
     if (!m_player) return;
+
+    if (m_config) {
+        m_player->setHdrToneMapping(m_config->hdrToneMapping());
+    }
 
     connect(m_player, &MpvPlayerItem::positionChanged, this, [this]() {
         if (m_active && m_player) {
@@ -324,6 +341,7 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
                 }
             }
             m_player->setDisplayResample(useResample);
+            m_player->setHdrToneMapping(m_config->hdrToneMapping());
             m_player->loadMedia(streamUrl, startSeconds, resolved.mpvAid, resolved.mpvSid,
                                 finalPath, resolved.subtitleTitle, resolved.subtitleLang,
                                 resolved.shaderProfile, expectSyncDelay);
@@ -331,10 +349,31 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
         });
     } else if (m_player) {
         m_player->setDisplayResample(useResample);
+        m_player->setHdrToneMapping(m_config->hdrToneMapping());
         m_player->loadMedia(streamUrl, startSeconds, resolved.mpvAid, resolved.mpvSid,
                             QString(), QString(), QString(), resolved.shaderProfile, expectSyncDelay);
         preloadExternalSubtitles(chosenSource, resolved);
     }
+}
+
+void PlaybackController::setKeepScreenOn(bool on)
+{
+#ifdef Q_OS_ANDROID
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([on]() {
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) return;
+        QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+        if (!window.isValid()) return;
+        constexpr jint kKeepScreenOn = 128; // WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) {
+            window.callMethod<void>("addFlags", "(I)V", kKeepScreenOn);
+        } else {
+            window.callMethod<void>("clearFlags", "(I)V", kKeepScreenOn);
+        }
+    });
+#else
+    Q_UNUSED(on)
+#endif
 }
 
 void PlaybackController::preloadExternalSubtitles(const QJsonObject &mediaSource, const ResolvedTracks &selected)

@@ -212,11 +212,22 @@ FocusScope {
 
     MouseArea {
         anchors.fill: parent
+        property bool pressHeld: false
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
+        onPressed: pressHeld = false
+        onPressAndHold: {
+            pressHeld = true
+            root.forceActiveFocus()
+            root.contextRequested(itemData, root)
+        }
         onPositionChanged: if (!root.activeFocus) root.forceActiveFocus()
         onClicked: function(mouse) {
+            if (pressHeld) {
+                pressHeld = false
+                return
+            }
             root.forceActiveFocus()
             if (mouse.button === Qt.RightButton) {
                 root.contextRequested(itemData, root)

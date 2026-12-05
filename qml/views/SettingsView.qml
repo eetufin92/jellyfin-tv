@@ -108,6 +108,21 @@ FocusScope {
             value: AppConfig.useDisplayResample ? "ON" : "OFF"
         })
 
+        rows.push({
+            rowId: "hdrtonemap",
+            libId: "",
+            title: "HDR → SDR Tone Mapping",
+            subtitle: "Controls how HDR video maps to SDR/FBO displays (Fast skips dynamic peak compute)",
+            value: {
+                "auto": "Auto",
+                "bt.2446a": "BT.2446a (Fast)",
+                "bt.2446a-hq": "BT.2446a (HQ Peak)",
+                "spline": "Spline (Fast)",
+                "spline-hq": "Spline (HQ Peak)",
+                "clip": "Clip"
+            }[AppConfig.hdrToneMapping] || "Auto"
+        })
+
         if (LosslessScaling.installed) {
             rows.push({
                 rowId: "losslessscaling",
@@ -189,8 +204,13 @@ FocusScope {
 
     function activateRow(row) {
         if (row.rowId === "uiscale") {
+            var scaleSteps = [0.85, 1.0, 1.15, 1.25, 1.45, 1.65, 1.85]
             var cur = AppConfig.uiScaleMultiplier
-            AppConfig.uiScaleMultiplier = cur < 1.35 ? 1.45 : (cur < 1.55 ? 1.65 : (cur < 1.75 ? 1.85 : 1.25))
+            var nextScale = scaleSteps[0]
+            for (var si = 0; si < scaleSteps.length; ++si) {
+                if (scaleSteps[si] > cur + 0.03) { nextScale = scaleSteps[si]; break }
+            }
+            AppConfig.uiScaleMultiplier = nextScale
         } else if (row.rowId === "autoskip") {
             AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
         } else if (row.rowId === "autoplay") {
@@ -215,6 +235,10 @@ FocusScope {
             AppConfig.modeSwitchDelayMs = next
         } else if (row.rowId === "resample") {
             AppConfig.useDisplayResample = !AppConfig.useDisplayResample
+        } else if (row.rowId === "hdrtonemap") {
+            var tmOrder = ["auto", "bt.2446a", "bt.2446a-hq", "spline", "spline-hq", "clip"]
+            var tmIdx = tmOrder.indexOf(AppConfig.hdrToneMapping)
+            AppConfig.hdrToneMapping = tmOrder[(tmIdx + 1) % tmOrder.length]
         } else if (row.rowId === "losslessscaling") {
             var ls = AppConfig.losslessScalingMode
             AppConfig.losslessScalingMode = (ls === "off") ? "borderless" : (ls === "borderless" ? "auto" : "off")

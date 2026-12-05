@@ -1,0 +1,111 @@
+cmake_minimum_required(VERSION 3.21)
+project(jellyfin-tv VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS
+  Core
+  Gui
+  Quick
+  QuickControls2
+  Network
+  WebSockets
+  Svg
+)
+
+if(ANDROID)
+  set(LIBMPV_ROOT "" CACHE PATH "Path containing include/mpv/*.h and lib/<abi>/libmpv.so")
+  find_path(LIBMPV_INCLUDE_DIR mpv/client.h
+    PATHS "${LIBMPV_ROOT}/include"
+    NO_DEFAULT_PATH
+    REQUIRED
+  )
+  find_library(LIBMPV_LIBRARY NAMES mpv
+    PATHS "${LIBMPV_ROOT}/lib/${ANDROID_ABI}"
+    NO_DEFAULT_PATH
+    REQUIRED
+  )
+  add_library(Libmpv::Libmpv SHARED IMPORTED)
+  set_target_properties(Libmpv::Libmpv PROPERTIES
+    IMPORTED_LOCATION "${LIBMPV_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${LIBMPV_INCLUDE_DIR}"
+  )
+endif()
+
+find_package(MpvQt REQUIRED)
+
+set(APP_HEADERS
+  src/core/AppConfig.hpp
+  src/core/AppPaths.hpp
+  src/core/ImageCache.hpp
+  src/core/JellyfinClient.hpp
+  src/player/PresetManager.hpp
+  src/player/SegmentMatcher.hpp
+  src/player/MpvPlayerItem.hpp
+  src/player/PlaybackController.hpp
+  src/system/DisplayModeController.hpp
+  src/system/LosslessScalingController.hpp
+)
+
+set(APP_SOURCES
+  src/main.cpp
+  src/core/AppConfig.cpp
+  src/core/ImageCache.cpp
+  src/core/JellyfinClient.cpp
+  src/player/PresetManager.cpp
+  src/player/SegmentMatcher.cpp
+  src/player/MpvPlayerItem.cpp
+  src/player/PlaybackController.cpp
+  src/system/DisplayModeController.cpp
+  src/system/LosslessScalingController.cpp
+)
+
+qt_add_executable(jellyfin-tv
+  MANUAL_FINALIZATION
+  ${APP_SOURCES}
+  ${APP_HEADERS}
+  resources.qrc
+)
+
+target_include_directories(jellyfin-tv PRIVATE src)
+
+target_compile_definitions(jellyfin-tv PRIVATE
+  JELLYFIN_TV_SHADER_DIR="/usr/local/share/jellyfin-tv/shaders"
+)
+
+target_link_libraries(jellyfin-tv PRIVATE
+  Qt6::Core
+  Qt6::Gui
+  Qt6::Quick
+  Qt6::QuickControls2
+  Qt6::Network
+  Qt6::WebSockets
+  Qt6::Svg
+  MpvQt::MpvQt
+  Libmpv::Libmpv
+)
+
+if(ANDROID)
+  get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION_RELEASE)
+  if(NOT _mpvqt_loc)
+    get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION_NOCONFIG)
+  endif()
+  if(NOT _mpvqt_loc)
+    get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION)
+  endif()
+  set(_extra_libs "${LIBMPV_LIBRARY}")
+  if(_mpvqt_loc)
+    list(APPEND _extra_libs "${_mpvqt_loc}")
+  endif()
+
+  set_target_properties(jellyfin-tv PROPERTIES
+    QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
+    QT_ANDROID_EXTRA_LIBS "${_extra_libs}"
+    QT_QML_ROOT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/qml"
+  )
+endif()
+
+qt_finalize_target(jellyfin-tv)

@@ -78,10 +78,22 @@ FocusScope {
                         anchors.fill: parent
                         anchors.margins: Theme.px(12)
                         Text { text: "Server URL"; color: Theme.textMuted; font.pixelSize: Theme.px(14) }
-                        Text { text: root.serverText; color: Theme.textPrimary; font.pixelSize: Theme.px(22); elide: Text.ElideLeft; width: parent.width }
+                        Text { visible: Qt.platform.os !== "android"; text: root.serverText; color: Theme.textPrimary; font.pixelSize: Theme.px(22); elide: Text.ElideLeft; width: parent.width }
+                        TextInput {
+                            id: serverNativeInput
+                            visible: Qt.platform.os === "android"
+                            width: parent.width
+                            text: root.serverText
+                            color: Theme.textPrimary
+                            font.pixelSize: Theme.px(22)
+                            clip: true
+                            inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
+                            onTextEdited: { root.serverText = text; osk.textValue = text }
+                            onAccepted: userNativeInput.forceActiveFocus()
+                        }
                     }
                 }
-                MouseArea { anchors.fill: parent; onClicked: serverField.forceActiveFocus() }
+                MouseArea { anchors.fill: parent; onClicked: { serverField.forceActiveFocus(); if (Qt.platform.os === "android") serverNativeInput.forceActiveFocus() } }
             }
 
             // Username
@@ -116,10 +128,22 @@ FocusScope {
                         anchors.fill: parent
                         anchors.margins: Theme.px(12)
                         Text { text: "Username"; color: Theme.textMuted; font.pixelSize: Theme.px(14) }
-                        Text { text: root.userText || "(enter username)"; color: root.userText ? Theme.textPrimary : Theme.textMuted; font.pixelSize: Theme.px(22) }
+                        Text { visible: Qt.platform.os !== "android"; text: root.userText || "(enter username)"; color: root.userText ? Theme.textPrimary : Theme.textMuted; font.pixelSize: Theme.px(22) }
+                        TextInput {
+                            id: userNativeInput
+                            visible: Qt.platform.os === "android"
+                            width: parent.width
+                            text: root.userText
+                            color: Theme.textPrimary
+                            font.pixelSize: Theme.px(22)
+                            clip: true
+                            inputMethodHints: Qt.ImhNoAutoUppercase
+                            onTextEdited: { root.userText = text; osk.textValue = text }
+                            onAccepted: passNativeInput.forceActiveFocus()
+                        }
                     }
                 }
-                MouseArea { anchors.fill: parent; onClicked: userField.forceActiveFocus() }
+                MouseArea { anchors.fill: parent; onClicked: { userField.forceActiveFocus(); if (Qt.platform.os === "android") userNativeInput.forceActiveFocus() } }
             }
 
             // Password
@@ -155,13 +179,26 @@ FocusScope {
                         anchors.margins: Theme.px(12)
                         Text { text: "Password"; color: Theme.textMuted; font.pixelSize: Theme.px(14) }
                         Text {
+                            visible: Qt.platform.os !== "android"
                             text: root.passText.length > 0 ? "•".repeat(root.passText.length) : "(optional / blank)"
                             color: root.passText ? Theme.textPrimary : Theme.textMuted
                             font.pixelSize: Theme.px(22)
                         }
+                        TextInput {
+                            id: passNativeInput
+                            visible: Qt.platform.os === "android"
+                            width: parent.width
+                            text: root.passText
+                            echoMode: TextInput.Password
+                            color: Theme.textPrimary
+                            font.pixelSize: Theme.px(22)
+                            clip: true
+                            onTextEdited: { root.passText = text; osk.textValue = text }
+                            onAccepted: Jellyfin.login(root.serverText, root.userText, root.passText)
+                        }
                     }
                 }
-                MouseArea { anchors.fill: parent; onClicked: passField.forceActiveFocus() }
+                MouseArea { anchors.fill: parent; onClicked: { passField.forceActiveFocus(); if (Qt.platform.os === "android") passNativeInput.forceActiveFocus() } }
             }
 
             Row {

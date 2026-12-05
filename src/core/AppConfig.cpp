@@ -143,7 +143,7 @@ void AppConfig::setOutroRegex(const QString &pattern)
 
 void AppConfig::setUiScaleMultiplier(double scale)
 {
-    const double clamped = qBound(1.0, scale, 2.0);
+    const double clamped = qBound(0.6, scale, 2.0);
     if (qFuzzyCompare(m_uiScaleMultiplier, clamped)) return;
     m_uiScaleMultiplier = clamped;
     save();
@@ -166,6 +166,23 @@ void AppConfig::setLosslessScalingMode(const QString &mode)
     }
     if (m_losslessScalingMode == clean) return;
     m_losslessScalingMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setHdrToneMapping(const QString &mode)
+{
+    static const QStringList valid{
+        QStringLiteral("auto"),
+        QStringLiteral("bt.2446a"),
+        QStringLiteral("bt.2446a-hq"),
+        QStringLiteral("spline"),
+        QStringLiteral("spline-hq"),
+        QStringLiteral("clip"),
+    };
+    const QString clean = valid.contains(mode) ? mode : QStringLiteral("auto");
+    if (m_hdrToneMapping == clean) return;
+    m_hdrToneMapping = clean;
     save();
     Q_EMIT configChanged();
 }
@@ -206,12 +223,20 @@ bool AppConfig::load()
     m_useDisplayResample = obj.value(QStringLiteral("useDisplayResample")).toBool(true);
     m_introRegex = obj.value(QStringLiteral("introRegex")).toString(m_introRegex);
     m_outroRegex = obj.value(QStringLiteral("outroRegex")).toString(m_outroRegex);
-    m_uiScaleMultiplier = qBound(1.0, obj.value(QStringLiteral("uiScaleMultiplier")).toDouble(1.45), 2.0);
+#ifdef Q_OS_ANDROID
+    constexpr double kDefaultScale = 1.0;
+    const QString defaultToneMap = QStringLiteral("bt.2446a-hq");
+#else
+    constexpr double kDefaultScale = 1.45;
+    const QString defaultToneMap = QStringLiteral("auto");
+#endif
+    m_uiScaleMultiplier = qBound(0.6, obj.value(QStringLiteral("uiScaleMultiplier")).toDouble(kDefaultScale), 2.0);
     m_hideWatchedEpisodes = obj.value(QStringLiteral("hideWatchedEpisodes")).toBool(false);
     m_losslessScalingMode = obj.value(QStringLiteral("losslessScalingMode")).toString(QStringLiteral("off"));
     if (m_losslessScalingMode != QStringLiteral("borderless") && m_losslessScalingMode != QStringLiteral("auto")) {
         m_losslessScalingMode = QStringLiteral("off");
     }
+    m_hdrToneMapping = obj.value(QStringLiteral("hdrToneMapping")).toString(defaultToneMap);
     return true;
 }
 
@@ -238,6 +263,7 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("uiScaleMultiplier"), m_uiScaleMultiplier);
     obj.insert(QStringLiteral("hideWatchedEpisodes"), m_hideWatchedEpisodes);
     obj.insert(QStringLiteral("losslessScalingMode"), m_losslessScalingMode);
+    obj.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

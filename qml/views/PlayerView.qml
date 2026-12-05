@@ -7,6 +7,7 @@ FocusScope {
     property bool osdOpen: false
 
     Component.onCompleted: Playback.attachPlayer(mpvPlayer)
+    Component.onDestruction: Playback.setKeepScreenOn(false)
 
     onActiveFocusChanged: {
         if (activeFocus) {
@@ -32,9 +33,11 @@ FocusScope {
         function onShowUpNextChanged() { updateFocusTarget() }
         function onPlayerOpened() {
             osdOpen = false
+            Playback.setKeepScreenOn(true)
             updateFocusTarget()
         }
         function onPlayerClosed() {
+            Playback.setKeepScreenOn(false)
             DisplayMode.restoreDesktopMode()
             LosslessScaling.setPlaybackActive(false)
         }

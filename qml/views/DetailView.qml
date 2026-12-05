@@ -776,9 +776,17 @@ FocusScope {
 
                     MouseArea {
                         anchors.fill: parent
+                        property bool pressHeld: false
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
+                        onPressed: pressHeld = false
+                        onPressAndHold: {
+                            pressHeld = true
+                            episodeList.currentIndex = index
+                            epRow.forceActiveFocus()
+                            root.openContextMenu(modelData, epRow)
+                        }
                         onPositionChanged: {
                             if (episodeList.currentIndex !== index || !epRow.activeFocus) {
                                 episodeList.highlightMoveDuration = 0
@@ -788,6 +796,10 @@ FocusScope {
                             }
                         }
                         onClicked: function(mouse) {
+                            if (pressHeld) {
+                                pressHeld = false
+                                return
+                            }
                             episodeList.currentIndex = index
                             epRow.forceActiveFocus()
                             if (mouse.button === Qt.RightButton) {
