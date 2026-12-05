@@ -205,6 +205,104 @@ FocusScope {
         }
     }
 
+    // Mobile-only centered transport overlay (Skip Back / Play-Pause / Skip Forward)
+    Row {
+        id: mobileCenterControls
+        visible: Playback.touchGesturesSupported && root.osdOpen && root.activeDrawer === ""
+        anchors.centerIn: parent
+        spacing: Theme.px(54)
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(78)
+            height: Theme.px(78)
+            radius: Theme.px(39)
+            color: backCenterArea.pressed ? "#cc222a3f" : "#bb101522"
+            border.color: "#55ffffff"
+            border.width: 2
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Theme.px(2)
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "⏪"
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.px(24)
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "-" + AppConfig.seekStepSec + "s"
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.px(13)
+                    font.bold: true
+                }
+            }
+            MouseArea {
+                id: backCenterArea
+                anchors.fill: parent
+                onClicked: if (playerItem) playerItem.seekRelative(-AppConfig.seekStepSec)
+            }
+        }
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(110)
+            height: Theme.px(110)
+            radius: Theme.px(55)
+            color: playCenterArea.pressed ? Theme.accentPrimary : "#cc121724"
+            border.color: Theme.accentPrimary
+            border.width: Theme.px(3)
+
+            Text {
+                anchors.centerIn: parent
+                anchors.horizontalCenterOffset: (playerItem && playerItem.paused) ? Theme.px(4) : 0
+                text: (playerItem && playerItem.paused) ? "▶" : "⏸"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(44)
+                font.bold: true
+            }
+            MouseArea {
+                id: playCenterArea
+                anchors.fill: parent
+                onClicked: if (playerItem) playerItem.togglePause()
+            }
+        }
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(78)
+            height: Theme.px(78)
+            radius: Theme.px(39)
+            color: fwdCenterArea.pressed ? "#cc222a3f" : "#bb101522"
+            border.color: "#55ffffff"
+            border.width: 2
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Theme.px(2)
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "⏩"
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.px(24)
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "+" + AppConfig.seekStepSec + "s"
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.px(13)
+                    font.bold: true
+                }
+            }
+            MouseArea {
+                id: fwdCenterArea
+                anchors.fill: parent
+                onClicked: if (playerItem) playerItem.seekRelative(AppConfig.seekStepSec)
+            }
+        }
+    }
+
     Rectangle {
         id: bottomBar
         anchors.bottom: parent.bottom

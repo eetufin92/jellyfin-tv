@@ -27,6 +27,7 @@ class AppConfig : public QObject
     Q_PROPERTY(QString losslessScalingMode READ losslessScalingMode WRITE setLosslessScalingMode NOTIFY configChanged)
     Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping WRITE setHdrToneMapping NOTIFY configChanged)
     Q_PROPERTY(bool touchGesturesEnabled READ touchGesturesEnabled WRITE setTouchGesturesEnabled NOTIFY configChanged)
+    Q_PROPERTY(QString windowMode READ windowMode WRITE setWindowMode NOTIFY configChanged)
 
 public:
     explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
@@ -87,6 +88,9 @@ public:
     bool touchGesturesEnabled() const { return m_touchGesturesEnabled; }
     void setTouchGesturesEnabled(bool enabled);
 
+    QString windowMode() const { return m_windowMode; }
+    void setWindowMode(const QString &mode);
+
     bool load();
     bool save() const;
 
@@ -105,7 +109,11 @@ private:
     bool m_autoPlayNext = true;
     int m_nextUpCountdownSec = 10;
     int m_seekStepSec = 10;
+#ifdef Q_OS_WIN
+    QString m_displayModePolicy = QStringLiteral("off");
+#else
     QString m_displayModePolicy = QStringLiteral("cinema");
+#endif
     int m_modeSwitchDelayMs = 2000;
     bool m_useDisplayResample = true;
     QString m_introRegex = QStringLiteral(R"(^(intro|opening|op)\b)");
@@ -120,4 +128,5 @@ private:
     bool m_hideWatchedEpisodes = false;
     QString m_losslessScalingMode = QStringLiteral("off");
     bool m_touchGesturesEnabled = true;
+    QString m_windowMode = QStringLiteral("fullscreen");
 };

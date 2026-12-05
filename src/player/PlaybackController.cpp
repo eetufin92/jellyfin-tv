@@ -394,11 +394,12 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
     const QString streamUrl = m_client->buildAuthorizedUrl(
         QStringLiteral("/Videos/%1/stream?static=true&MediaSourceId=%2").arg(m_itemId, m_activeMediaSourceId));
 
+    const bool policyActive = (m_config->displayModePolicy() != QStringLiteral("off"));
     const bool expectSyncDelay = (m_displayModeAvailable
-                                  && m_config->displayModePolicy() == QStringLiteral("cinema")
+                                  && policyActive
                                   && m_config->modeSwitchDelayMs() > 0);
     const bool useResample = m_config->useDisplayResample()
-                             && (!m_displayModeAvailable || m_config->displayModePolicy() != QStringLiteral("cinema"));
+                             && (!m_displayModeAvailable || !policyActive);
     if (expectSyncDelay) {
         m_waitingForDisplaySync = true;
         Q_EMIT displaySyncChanged();

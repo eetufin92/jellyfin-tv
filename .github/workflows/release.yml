@@ -126,6 +126,7 @@ jobs:
 
   build-android-arm64:
     runs-on: ubuntu-latest
+    environment: Release
 
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +174,11 @@ jobs:
           cache: true
 
       - name: Build Android ARM64 APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set +e
           bash ./scripts/build-android-arm64.sh > build-android.log 2>&1

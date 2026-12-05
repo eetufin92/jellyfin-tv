@@ -30,6 +30,65 @@ FocusScope {
         color: Theme.bgBase
     }
 
+    // Desktop-only window mode & close buttons on Login screen
+    Row {
+        visible: Qt.platform.os !== "android"
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: Theme.px(32)
+        spacing: Theme.px(12)
+
+        Rectangle {
+            visible: !LosslessScaling.useBorderlessWindow
+            width: loginWinTxt.implicitWidth + Theme.px(26)
+            height: Theme.px(42)
+            radius: Theme.px(21)
+            color: loginWinArea.containsMouse ? "#33ffffff" : "#18ffffff"
+            border.color: loginWinArea.containsMouse ? Theme.accentSecondary : "#33ffffff"
+            border.width: 1
+
+            Text {
+                id: loginWinTxt
+                anchors.centerIn: parent
+                text: AppConfig.windowMode === "windowed" ? "⛶ Fullscreen" : "🗗 Windowed"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(16)
+            }
+            MouseArea {
+                id: loginWinArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: AppConfig.windowMode = (AppConfig.windowMode === "windowed") ? "fullscreen" : "windowed"
+            }
+        }
+
+        Rectangle {
+            width: loginCloseTxt.implicitWidth + Theme.px(26)
+            height: Theme.px(42)
+            radius: Theme.px(21)
+            color: loginCloseArea.containsMouse ? Theme.accentDanger : "#18ffffff"
+            border.color: loginCloseArea.containsMouse ? Theme.accentFocusBorder : "#44f87171"
+            border.width: 1
+
+            Text {
+                id: loginCloseTxt
+                anchors.centerIn: parent
+                text: "✕ Close"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(16)
+                font.bold: true
+            }
+            MouseArea {
+                id: loginCloseArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: Qt.quit()
+            }
+        }
+    }
+
     Row {
         anchors.centerIn: parent
         spacing: Theme.px(44)

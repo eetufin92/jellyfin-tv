@@ -23,4 +23,20 @@ void TestDisplayMode::staysDesktopWhenPolicyOff()
              DisplayModeController::baseDesktopMode());
 }
 
+void TestDisplayMode::matchesRefreshOnlyAtDesktopResolution()
+{
+    const QList<OutputModeEntry> modes{
+        {2560, 1440, 240.0, QStringLiteral("2560x1440@240Hz")},
+        {2560, 1440, 59.94, QStringLiteral("2560x1440@59.94Hz")},
+        {2560, 1440, 23.976, QStringLiteral("2560x1440@23.976Hz")},
+        {1920, 1080, 23.976, QStringLiteral("1920x1080@23.976Hz")},
+    };
+    QCOMPARE(DisplayModeController::chooseModeForMedia(
+                 QStringLiteral("refresh"), 23.976, 1080, false, modes, QStringLiteral("2560x1440@240Hz")),
+             QStringLiteral("2560x1440@23.976Hz"));
+    QCOMPARE(DisplayModeController::chooseModeForMedia(
+                 QStringLiteral("cinema"), 23.976, 1080, false, modes, QStringLiteral("2560x1440@240Hz")),
+             QStringLiteral("1920x1080@23.976Hz"));
+}
+
 QTEST_GUILESS_MAIN(TestDisplayMode)

@@ -6,9 +6,42 @@ FocusScope {
     id: root
     property bool osdOpen: false
     property bool screenLocked: false
+    property bool cursorHidden: false
+
+    function wakeCursor() {
+        if (Qt.platform.os === "android") return
+        cursorHidden = false
+        if (visible && !osdOpen && !Playback.showUpNext && !Playback.showSkipButton) {
+            cursorHideTimer.restart()
+        } else {
+            cursorHideTimer.stop()
+        }
+    }
+
+    Timer {
+        id: cursorHideTimer
+        interval: 2500
+        repeat: false
+        onTriggered: {
+            if (Qt.platform.os !== "android" && root.visible && !root.osdOpen && !Playback.showUpNext && !Playback.showSkipButton) {
+                root.cursorHidden = true
+            }
+        }
+    }
+
+    onOsdOpenChanged: wakeCursor()
+    onVisibleChanged: {
+        if (!visible) {
+            cursorHidden = false
+            cursorHideTimer.stop()
+        } else {
+            wakeCursor()
+        }
+    }
 
     Component.onCompleted: Playback.attachPlayer(mpvPlayer)
     Component.onDestruction: {
+        cursorHideTimer.stop()
         Playback.setKeepScreenOn(false)
         Playback.resetWindowBrightness()
     }
@@ -39,10 +72,13 @@ FocusScope {
             osdOpen = false
             screenLocked = false
             Playback.setKeepScreenOn(true)
+            wakeCursor()
             updateFocusTarget()
         }
         function onPlayerClosed() {
             screenLocked = false
+            cursorHidden = false
+            cursorHideTimer.stop()
             Playback.setKeepScreenOn(false)
             Playback.resetWindowBrightness()
             DisplayMode.restoreDesktopMode()
@@ -107,7 +143,15 @@ FocusScope {
         MouseArea {
             anchors.fill: parent
             enabled: !Playback.touchGesturesSupported || (!AppConfig.touchGesturesEnabled && !root.screenLocked)
+            hoverEnabled: Qt.platform.os !== "android"
+            cursorShape: (Qt.platform.os !== "android" && root.cursorHidden && !root.osdOpen) ? Qt.BlankCursor : Qt.ArrowCursor
+            onPositionChanged: root.wakeCursor()
+            onExited: {
+                root.cursorHidden = false
+                cursorHideTimer.stop()
+            }
             onClicked: {
+                root.wakeCursor()
                 root.osdOpen = !root.osdOpen
                 root.updateFocusTarget()
             }

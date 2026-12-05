@@ -45,7 +45,20 @@ FocusScope {
                 title: "UI & Text Size",
                 subtitle: "Adjust overall interface and text scaling for TV viewing distance",
                 value: Math.round(AppConfig.uiScaleMultiplier * 100) + "%"
-            },
+            }
+        ]
+
+        if (Qt.platform.os !== "android") {
+            rows.push({
+                rowId: "windowmode",
+                libId: "",
+                title: "Window Mode",
+                subtitle: "Switch between Fullscreen and resizable Windowed mode (F11 / Alt+Enter)",
+                value: AppConfig.windowMode === "windowed" ? "Windowed" : "Fullscreen"
+            })
+        }
+
+        rows.push(
             {
                 rowId: "autoskip",
                 libId: "",
@@ -81,21 +94,23 @@ FocusScope {
                 subtitle: "Fallback preset when no library or series override is set",
                 value: Presets.presetName(Presets.globalDefaultId)
             }
-        ]
+        )
 
         if (DisplayMode.available) {
             rows.push({
                 rowId: "displaymode",
                 libId: "",
-                title: "TV Refresh-Rate Mode Switching",
-                subtitle: "Cinema Match switches Sway output to match video FPS (4K when Anime4K is active)",
-                value: AppConfig.displayModePolicy === "cinema" ? "Cinema Match" : "Off"
+                title: "Dynamic Resolution & Refresh Switching",
+                subtitle: "Matches display resolution and/or refresh rate to video FPS during playback",
+                value: AppConfig.displayModePolicy === "cinema"
+                       ? "Cinema Match (Res + Hz)"
+                       : (AppConfig.displayModePolicy === "refresh" ? "Refresh Rate Only" : "Off")
             })
             rows.push({
                 rowId: "modedelay",
                 libId: "",
                 title: "Mode Switch Playback Delay",
-                subtitle: "Pause briefly after switching TV resolution/refresh rate so HDMI audio/video syncs",
+                subtitle: "Pause briefly after switching resolution/refresh rate so audio/video syncs",
                 value: AppConfig.modeSwitchDelayMs === 0 ? "Off (0s)" : ((AppConfig.modeSwitchDelayMs / 1000.0).toFixed(1) + "s")
             })
         }
@@ -221,6 +236,8 @@ FocusScope {
                 if (scaleSteps[si] > cur + 0.03) { nextScale = scaleSteps[si]; break }
             }
             AppConfig.uiScaleMultiplier = nextScale
+        } else if (row.rowId === "windowmode") {
+            AppConfig.windowMode = (AppConfig.windowMode === "windowed") ? "fullscreen" : "windowed"
         } else if (row.rowId === "autoskip") {
             AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
         } else if (row.rowId === "autoplay") {
@@ -234,7 +251,8 @@ FocusScope {
         } else if (row.rowId === "globalpreset") {
             Presets.globalDefaultId = cyclePresetId(Presets.globalDefaultId, false)
         } else if (row.rowId === "displaymode") {
-            AppConfig.displayModePolicy = (AppConfig.displayModePolicy === "cinema") ? "off" : "cinema"
+            var dp = AppConfig.displayModePolicy
+            AppConfig.displayModePolicy = (dp === "off") ? "cinema" : (dp === "cinema" ? "refresh" : "off")
         } else if (row.rowId === "modedelay") {
             var d = AppConfig.modeSwitchDelayMs
             var steps = [0, 1000, 1500, 2000, 2500, 3000, 4000, 5000]

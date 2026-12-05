@@ -157,50 +157,74 @@ if [[ -z "$ZIPALIGN" || -z "$APKSIGNER" || -z "$AAPT2" ]]; then
 fi
 
 OUT_APK="$ROOT_DIR/jellyfin-tv-android-arm64.apk"
-if [[ "$APK_PATH" == *-unsigned.apk ]]; then
-  echo "==> Aligning & signing release APK with dev keystore..."
-  ALIGNED_APK="$WORK_DIR/aligned.apk"
-  KEYSTORE="$WORK_DIR/dev-debug.keystore"
-  if [[ ! -f "$KEYSTORE" ]]; then
-    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android \
-      -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-  fi
-  "$ZIPALIGN" -f -p 4 "$APK_PATH" "$ALIGNED_APK"
-  "$APKSIGNER" sign \
-    --ks "$KEYSTORE" \
-    --ks-key-alias androiddebugkey \
-    --ks-pass pass:android \
-    --key-pass pass:android \
-    --v1-signing-enabled true \
-    --v2-signing-enabled true \
-    --v3-signing-enabled true \
-    --out "$OUT_APK" \
-    "$ALIGNED_APK"
-  rm -f "$ALIGNED_APK"
-else
-  echo "==> Ensuring non-unsigned APK is aligned & signed with dev keystore..."
-  STRIPPED_APK="$WORK_DIR/stripped.apk"
-  ALIGNED_APK="$WORK_DIR/aligned.apk"
-  KEYSTORE="$WORK_DIR/dev-debug.keystore"
+STRIPPED_APK="$WORK_DIR/stripped.apk"
+ALIGNED_APK="$WORK_DIR/aligned.apk"
+RELEASE_KS="$WORK_DIR/release.jks"
+DEBUG_KS="$WORK_DIR/dev-debug.keystore"
+
+TO_ALIGN="$APK_PATH"
+if [[ "$APK_PATH" != *-unsigned.apk ]]; then
   cp -f "$APK_PATH" "$STRIPPED_APK"
   zip -d "$STRIPPED_APK" "META-INF/*" >/dev/null 2>&1 || true
-  if [[ ! -f "$KEYSTORE" ]]; then
-    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android \
+  TO_ALIGN="$STRIPPED_APK"
+fi
+
+"$ZIPALIGN" -f -p 4 "$TO_ALIGN" "$ALIGNED_APK"
+
+SIGN_KS=""
+SIGN_ALIAS=""
+SIGN_KS_PASS=""
+SIGN_KEY_PASS=""
+
+if [[ -n "${KEYSTORE_BASE64:-}" && -n "${KEY_ALIAS:-}" && -n "${KEYSTORE_PASSWORD:-}" ]]; then
+  echo "==> Decoding release keystore from KEYSTORE secret..."
+  if printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RELEASE_KS" 2>/dev/null && [[ -s "$RELEASE_KS" ]]; then
+    SIGN_KS="$RELEASE_KS"
+    SIGN_ALIAS="$KEY_ALIAS"
+    SIGN_KS_PASS="$KEYSTORE_PASSWORD"
+    SIGN_KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+  else
+    echo "WARNING: Failed to decode KEYSTORE secret; falling back to dev keystore." >&2
+    rm -f "$RELEASE_KS"
+  fi
+elif [[ -n "${ANDROID_KEYSTORE_PATH:-}" && -f "${ANDROID_KEYSTORE_PATH:-}" && -n "${KEY_ALIAS:-}" && -n "${KEYSTORE_PASSWORD:-}" ]]; then
+  echo "==> Using local keystore at $ANDROID_KEYSTORE_PATH..."
+  SIGN_KS="$ANDROID_KEYSTORE_PATH"
+  SIGN_ALIAS="$KEY_ALIAS"
+  SIGN_KS_PASS="$KEYSTORE_PASSWORD"
+  SIGN_KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+elif [[ -f "$ROOT_DIR/android/release.jks" && -n "${KEY_ALIAS:-}" && -n "${KEYSTORE_PASSWORD:-}" ]]; then
+  echo "==> Using android/release.jks..."
+  SIGN_KS="$ROOT_DIR/android/release.jks"
+  SIGN_ALIAS="$KEY_ALIAS"
+  SIGN_KS_PASS="$KEYSTORE_PASSWORD"
+  SIGN_KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+fi
+
+if [[ -z "$SIGN_KS" ]]; then
+  echo "==> Release keystore secrets not found; signing with dev/debug keystore..."
+  if [[ ! -f "$DEBUG_KS" ]]; then
+    keytool -genkeypair -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey -keypass android \
       -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
   fi
-  "$ZIPALIGN" -f -p 4 "$STRIPPED_APK" "$ALIGNED_APK"
-  "$APKSIGNER" sign \
-    --ks "$KEYSTORE" \
-    --ks-key-alias androiddebugkey \
-    --ks-pass pass:android \
-    --key-pass pass:android \
-    --v1-signing-enabled true \
-    --v2-signing-enabled true \
-    --v3-signing-enabled true \
-    --out "$OUT_APK" \
-    "$ALIGNED_APK"
-  rm -f "$STRIPPED_APK" "$ALIGNED_APK"
+  SIGN_KS="$DEBUG_KS"
+  SIGN_ALIAS="androiddebugkey"
+  SIGN_KS_PASS="android"
+  SIGN_KEY_PASS="android"
 fi
+
+"$APKSIGNER" sign \
+  --ks "$SIGN_KS" \
+  --ks-key-alias "$SIGN_ALIAS" \
+  --ks-pass "pass:${SIGN_KS_PASS}" \
+  --key-pass "pass:${SIGN_KEY_PASS}" \
+  --v1-signing-enabled true \
+  --v2-signing-enabled true \
+  --v3-signing-enabled true \
+  --out "$OUT_APK" \
+  "$ALIGNED_APK"
+
+rm -f "$STRIPPED_APK" "$ALIGNED_APK" "$RELEASE_KS"
 
 echo "==> Verifying alignment, signature, native libs, and manifest badging..."
 "$ZIPALIGN" -c -p 4 "$OUT_APK"

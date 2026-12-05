@@ -101,7 +101,9 @@ void AppConfig::setSeekStepSec(int seconds)
 
 void AppConfig::setDisplayModePolicy(const QString &policy)
 {
-    const QString clean = (policy == QStringLiteral("off")) ? QStringLiteral("off") : QStringLiteral("cinema");
+    QString clean = QStringLiteral("cinema");
+    if (policy == QStringLiteral("off")) clean = QStringLiteral("off");
+    else if (policy == QStringLiteral("refresh")) clean = QStringLiteral("refresh");
     if (m_displayModePolicy == clean) return;
     m_displayModePolicy = clean;
     save();
@@ -195,6 +197,15 @@ void AppConfig::setTouchGesturesEnabled(bool enabled)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setWindowMode(const QString &mode)
+{
+    const QString clean = (mode == QStringLiteral("windowed")) ? QStringLiteral("windowed") : QStringLiteral("fullscreen");
+    if (m_windowMode == clean) return;
+    m_windowMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
 bool AppConfig::load()
 {
     QFile file(m_configPath);
@@ -223,8 +234,13 @@ bool AppConfig::load()
     m_autoPlayNext = obj.value(QStringLiteral("autoPlayNext")).toBool(true);
     m_nextUpCountdownSec = qBound(3, obj.value(QStringLiteral("nextUpCountdownSec")).toInt(10), 30);
     m_seekStepSec = qBound(5, obj.value(QStringLiteral("seekStepSec")).toInt(10), 60);
-    m_displayModePolicy = obj.value(QStringLiteral("displayModePolicy")).toString(QStringLiteral("cinema"));
-    if (m_displayModePolicy != QStringLiteral("off")) {
+#ifdef Q_OS_WIN
+    const QString defaultDisplayPolicy = QStringLiteral("off");
+#else
+    const QString defaultDisplayPolicy = QStringLiteral("cinema");
+#endif
+    m_displayModePolicy = obj.value(QStringLiteral("displayModePolicy")).toString(defaultDisplayPolicy);
+    if (m_displayModePolicy != QStringLiteral("off") && m_displayModePolicy != QStringLiteral("refresh")) {
         m_displayModePolicy = QStringLiteral("cinema");
     }
     m_modeSwitchDelayMs = qBound(0, obj.value(QStringLiteral("modeSwitchDelayMs")).toInt(2000), 10000);
@@ -246,6 +262,9 @@ bool AppConfig::load()
     }
     m_hdrToneMapping = obj.value(QStringLiteral("hdrToneMapping")).toString(defaultToneMap);
     m_touchGesturesEnabled = obj.value(QStringLiteral("touchGesturesEnabled")).toBool(true);
+    m_windowMode = (obj.value(QStringLiteral("windowMode")).toString(QStringLiteral("fullscreen")) == QStringLiteral("windowed"))
+                       ? QStringLiteral("windowed")
+                       : QStringLiteral("fullscreen");
     return true;
 }
 
@@ -274,6 +293,7 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("losslessScalingMode"), m_losslessScalingMode);
     obj.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
     obj.insert(QStringLiteral("touchGesturesEnabled"), m_touchGesturesEnabled);
+    obj.insert(QStringLiteral("windowMode"), m_windowMode);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
