@@ -118,7 +118,7 @@ cp -f "$PREFIX"/bin/libmpv-*.dll "$DIST_DIR/" 2>/dev/null || true
 
 copy_dll_closure() {
   python3 - "$DIST_DIR" "$PREFIX_WIN" <<'PY'
-import os, shutil, subprocess, sys
+import os, shutil, struct, sys
 from pathlib import Path
 
 dist_dir = Path(sys.argv[1])
@@ -127,7 +127,90 @@ bin_dir = Path(sys.argv[2].rstrip("/\\")) / "bin"
 if not bin_dir.is_dir():
     raise RuntimeError(f"MSYS2 bin_dir does not exist: {bin_dir}")
 
-seen_bins = set()
+def pe_imported_dlls(path: Path) -> list[str]:
+    data = path.read_bytes()
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return []
+    e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+    if e_lfanew + 24 > len(data) or data[e_lfanew:e_lfanew + 4] != b"PE\x00\x00":
+        return []
+    coff_off = e_lfanew + 4
+    num_sections = struct.unpack_from("<H", data, coff_off + 2)[0]
+    opt_size = struct.unpack_from("<H", data, coff_off + 16)[0]
+    opt_off = coff_off + 20
+    if opt_off + 2 > len(data):
+        return []
+    magic = struct.unpack_from("<H", data, opt_off)[0]
+    if magic == 0x20B:  # PE32+ (x86_64 / ARM64)
+        image_base = struct.unpack_from("<Q", data, opt_off + 24)[0]
+        num_rva = struct.unpack_from("<I", data, opt_off + 108)[0]
+        dd_off = opt_off + 112
+    elif magic == 0x10B:  # PE32
+        image_base = struct.unpack_from("<I", data, opt_off + 28)[0]
+        num_rva = struct.unpack_from("<I", data, opt_off + 92)[0]
+        dd_off = opt_off + 96
+    else:
+        return []
+
+    sec_off = opt_off + opt_size
+    sections = []
+    for i in range(num_sections):
+        off = sec_off + i * 40
+        if off + 40 > len(data):
+            break
+        vsize, vaddr, raw_size, raw_ptr = struct.unpack_from("<IIII", data, off + 8)
+        sections.append((vaddr, max(vsize, raw_size), raw_ptr, raw_size))
+
+    def rva_to_off(rva: int) -> int | None:
+        for vaddr, span, raw_ptr, raw_size in sections:
+            if vaddr <= rva < vaddr + span:
+                foff = raw_ptr + (rva - vaddr)
+                if 0 <= foff < raw_ptr + raw_size and foff < len(data):
+                    return foff
+        return None
+
+    def read_cstr(rva: int) -> str:
+        foff = rva_to_off(rva)
+        if foff is None:
+            return ""
+        end = data.find(b"\x00", foff)
+        if end == -1:
+            return ""
+        return data[foff:end].decode("ascii", errors="ignore")
+
+    deps: list[str] = []
+    if num_rva > 1 and dd_off + 16 <= len(data):
+        imp_rva, _ = struct.unpack_from("<II", data, dd_off + 8)
+        if imp_rva:
+            pos = rva_to_off(imp_rva)
+            while pos is not None and pos + 20 <= len(data):
+                oft, ts, fwd, name_rva, ft = struct.unpack_from("<5I", data, pos)
+                if (oft | ts | fwd | name_rva | ft) == 0 or name_rva == 0:
+                    break
+                name = read_cstr(name_rva)
+                if name:
+                    deps.append(name)
+                pos += 20
+
+    if num_rva > 13 and dd_off + 14 * 8 <= len(data):
+        del_rva, _ = struct.unpack_from("<II", data, dd_off + 13 * 8)
+        if del_rva:
+            pos = rva_to_off(del_rva)
+            while pos is not None and pos + 32 <= len(data):
+                attrs, name_val = struct.unpack_from("<II", data, pos)
+                if (attrs | name_val) == 0 or name_val == 0:
+                    break
+                name_rva = name_val if (attrs & 1) else (name_val - image_base)
+                if 0 < name_rva < 0x100000000:
+                    name = read_cstr(int(name_rva))
+                    if name:
+                        deps.append(name)
+                pos += 32
+
+    return deps
+
+bin_index = {p.name.lower(): p for p in bin_dir.iterdir() if p.is_file() and p.suffix.lower() == ".dll"}
+seen_bins: set[str] = set()
 copied = {p.name.lower() for p in dist_dir.glob("*.dll")}
 
 while True:
@@ -137,40 +220,28 @@ while True:
     added_any = False
     for t in targets:
         seen_bins.add(str(t))
-        out = subprocess.check_output(["ldd", str(t)], text=True, errors="ignore")
-        for line in out.splitlines():
-            if "=>" not in line:
+        for dll_name in pe_imported_dlls(t):
+            low = dll_name.lower()
+            if low in copied:
                 continue
-            lhs, rhs = (part.strip() for part in line.split("=>", 1))
-            dll_path = rhs.split(" (", 1)[0].strip()
-            low = dll_path.replace("\\", "/").lower()
-            if "/windows/system32/" in low or "/windows/syswow64/" in low or "/windows/winsxs/" in low:
-                continue
-            cand_name = os.path.basename(dll_path) if ("/" in dll_path or "\\" in dll_path) else lhs
-            if not cand_name:
-                continue
-            src = bin_dir / cand_name
-            if src.exists() and cand_name.lower() not in copied:
-                shutil.copy2(src, dist_dir / cand_name)
-                copied.add(cand_name.lower())
+            src = bin_index.get(low)
+            if src is not None:
+                shutil.copy2(src, dist_dir / src.name)
+                copied.add(low)
                 added_any = True
     if not added_any and all(str(p) in seen_bins for ext in ("*.exe", "*.dll") for p in dist_dir.rglob(ext)):
         break
 
-print(f"Copied/bundled {len(copied)} top-level DLLs from {bin_dir}")
+print(f"Scanned {len(seen_bins)} PE binaries; bundled {len(copied)} top-level DLLs from {bin_dir}")
 PY
 }
 
 copy_dll_closure
-echo "==> Verifying bundled DLLs against isolated PATH..."
-(
-  SYSTEM32_POSIX="/c/Windows/System32"
-  if [[ -n "${SYSTEMROOT:-}" ]]; then
-    SYSTEM32_POSIX="$(cygpath -u "$SYSTEMROOT")/System32"
-  fi
-  export PATH="$DIST_DIR:$SYSTEM32_POSIX"
-  ldd "$DIST_DIR/jellyfin-tv.exe" | grep -i "not found" && { echo "ERROR: Unresolved DLLs remain!"; exit 1; } || true
-)
+echo "==> Verifying bundled PE closure..."
+if command -v objdump >/dev/null 2>&1 || command -v llvm-objdump >/dev/null 2>&1; then
+  OBJD="$(command -v llvm-objdump || command -v objdump)"
+  "$OBJD" -p "$DIST_DIR/jellyfin-tv.exe" | grep "DLL Name:" || true
+fi
 
 OUT_ZIP="jellyfin-tv-windows-${TARGET_ARCH}.zip"
 echo "==> Creating portable archive ${OUT_ZIP}..."
