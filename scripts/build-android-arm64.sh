@@ -27,10 +27,11 @@ fi
 
 WORK_DIR="$ROOT_DIR/deps-android"
 LIBMPV_DIR="$WORK_DIR/libmpv"
+OPENSSL_DIR="$WORK_DIR/openssl"
 MPVQT_SRC="$WORK_DIR/mpvqt-src"
 MPVQT_GEN="$WORK_DIR/mpvqt-gen"
 SDK_VIEW="$WORK_DIR/android-sdk"
-mkdir -p "$LIBMPV_DIR/include/mpv" "$LIBMPV_DIR/lib/arm64-v8a" "$MPVQT_GEN/MpvQt" "$SDK_VIEW/platforms"
+mkdir -p "$LIBMPV_DIR/include/mpv" "$LIBMPV_DIR/lib/arm64-v8a" "$OPENSSL_DIR/arm64-v8a" "$MPVQT_GEN/MpvQt" "$SDK_VIEW/platforms"
 
 # Provide an isolated SDK view exposing android-34 only so Qt 6.7's AGP 7.4.1 doesn't pick android-36
 for sub in build-tools cmdline-tools emulator extras licenses ndk platform-tools tools; do
@@ -98,6 +99,15 @@ cat > "$MPVQT_GEN/MpvQt/MpvController" <<'EOF'
 #include "mpvcontroller.h"
 EOF
 
+# 2b. Fetch OpenSSL 3 (arm64-v8a) for Qt 6 Android HTTPS/WSS TLS support
+for ssl_lib in libcrypto_3.so libssl_3.so; do
+  if [[ ! -s "$OPENSSL_DIR/arm64-v8a/$ssl_lib" ]]; then
+    echo "==> Downloading KDAB android_openssl ($ssl_lib for arm64-v8a)..."
+    curl -fsSL -o "$OPENSSL_DIR/arm64-v8a/$ssl_lib" \
+      "https://raw.githubusercontent.com/KDAB/android_openssl/master/ssl_3/arm64-v8a/$ssl_lib"
+  fi
+done
+
 # 3. Stage Anime4K shaders into Android assets directory
 mkdir -p "$ROOT_DIR/android/assets/shaders"
 cp -f "$ROOT_DIR/shaders/"*.glsl "$ROOT_DIR/android/assets/shaders/"
@@ -111,6 +121,7 @@ rm -rf "$ROOT_DIR/build-android"
   -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
   -DANDROID_PLATFORM=android-34 \
   -DLIBMPV_ROOT="$LIBMPV_DIR" \
+  -DANDROID_OPENSSL_DIR="$OPENSSL_DIR" \
   -DMPVQT_SRC_DIR="$MPVQT_SRC" \
   -DMPVQT_GEN_DIR="$MPVQT_GEN" \
   -DANDROID_ABI=arm64-v8a \
@@ -191,9 +202,14 @@ else
   rm -f "$STRIPPED_APK" "$ALIGNED_APK"
 fi
 
-echo "==> Verifying alignment, signature, and manifest badging..."
+echo "==> Verifying alignment, signature, native libs, and manifest badging..."
 "$ZIPALIGN" -c -p 4 "$OUT_APK"
 "$APKSIGNER" verify --verbose --print-certs "$OUT_APK"
+echo "==> Packaged TLS / MPV native libs:"
+unzip -l "$OUT_APK" | grep -E "lib/(arm64-v8a)/.*(crypto|ssl|tls|mpv).*\.so$"
+unzip -l "$OUT_APK" | grep -q "lib/arm64-v8a/libcrypto_3.so"
+unzip -l "$OUT_APK" | grep -q "lib/arm64-v8a/libssl_3.so"
+unzip -l "$OUT_APK" | grep -q "lib/arm64-v8a/libmpv.so"
 "$AAPT2" dump badging "$OUT_APK" | head -n 40
 
 sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
