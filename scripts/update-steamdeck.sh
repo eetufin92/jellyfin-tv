@@ -2,16 +2,18 @@
 set -euo pipefail
 
 # Update or install jellyfin-tv on Steam Deck (Arch/CachyOS Sway kiosk or SteamOS Desktop/Gaming mode).
-# Can be run directly from the repo or piped via:
-#   curl -fsSL https://raw.githubusercontent.com/eetufin92/jellyfin-tv/main/scripts/update-steamdeck.sh | bash
+# Can be run directly from a hooked git repo or piped via:
+#   bash <(curl -fsSL https://raw.githubusercontent.com/eetufin92/jellyfin-tv/main/scripts/update-steamdeck.sh)
 
 REPO="eetufin92/jellyfin-tv"
+REPO_HTTPS="https://github.com/${REPO}.git"
 ASSET_NAME="jellyfin-tv-linux-x86_64.tar.gz"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/jellyfin-tv"
 STATE_FILE="$STATE_DIR/installed-tag"
-SRC_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/jellyfin-tv-src"
+DEFAULT_SRC_DIR="$HOME/jellyfin-tv"
+FALLBACK_SRC_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/jellyfin-tv-src"
 
-MODE="release" # "release" | "source"
+MODE="auto"          # "auto" | "source" | "release"
 INSTALL_SCOPE="auto" # "auto" | "system" | "user"
 TARGET_TAG=""
 FORCE=0
@@ -22,12 +24,13 @@ usage() {
 Usage: update-steamdeck.sh [options]
 
 Options:
-  --from-source    Build & install from Git main branch (Meson/Ninja) instead of prebuilt Release
-  --tag <tag>      Install a specific GitHub Release tag (e.g. v27) instead of latest
+  --from-source    Pull main branch and build/test/install incrementally with Meson & Ninja
+  --release        Download & install prebuilt GitHub Release binary instead of building from git
+  --tag <tag>      Install a specific GitHub Release tag (implies --release, e.g. v27)
   --system         Install to /usr/local/bin and /usr/local/share/jellyfin-tv (uses sudo if needed)
   --user           Install to ~/.local/bin and ~/.local/share/jellyfin-tv (no sudo required)
   --no-desktop     Skip creating/updating ~/.local/share/applications/jellyfin-tv.desktop
-  --force          Reinstall even if the latest tag is already recorded as installed
+  --force          Rebuild/reinstall even if already on the latest commit or release
   -h, --help       Show this help message
 EOF
 }
@@ -35,7 +38,8 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --from-source) MODE="source"; shift ;;
-    --tag) TARGET_TAG="${2:?Missing tag value}"; shift 2 ;;
+    --release) MODE="release"; shift ;;
+    --tag) TARGET_TAG="${2:?Missing tag value}"; MODE="release"; shift 2 ;;
     --system) INSTALL_SCOPE="system"; shift ;;
     --user) INSTALL_SCOPE="user"; shift ;;
     --no-desktop) CREATE_DESKTOP=0; shift ;;
@@ -45,11 +49,33 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+find_existing_repo() {
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    local top
+    top="$(git rev-parse --show-toplevel)"
+    if [[ -f "$top/meson.build" ]] && grep -q "jellyfin-tv" "$top/meson.build"; then
+      echo "$top"
+      return 0
+    fi
+  fi
+  for cand in "$DEFAULT_SRC_DIR" "$FALLBACK_SRC_DIR"; do
+    if [[ -d "$cand/.git" ]] && [[ -f "$cand/meson.build" ]]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
 detect_install_paths() {
   if [[ "$INSTALL_SCOPE" == "auto" ]]; then
     local service_file="$HOME/.config/systemd/user/kiosk-jellyfin.service"
-    if [[ -f "$service_file" ]] && grep -q "/usr/local/bin/jellyfin-tv" "$service_file"; then
+    if [[ -f "$service_file" ]] && grep -qE "(%h|${HOME}|~)/\.local/bin/jellyfin-tv" "$service_file"; then
+      INSTALL_SCOPE="user"
+    elif [[ -f "$service_file" ]] && grep -q "/usr/local/bin/jellyfin-tv" "$service_file"; then
       INSTALL_SCOPE="system"
+    elif [[ -x "$HOME/.local/bin/jellyfin-tv" ]]; then
+      INSTALL_SCOPE="user"
     elif [[ -x "/usr/local/bin/jellyfin-tv" ]]; then
       INSTALL_SCOPE="system"
     elif command -v steamos-readonly >/dev/null 2>&1 && steamos-readonly status 2>/dev/null | grep -qi "enabled"; then
@@ -106,38 +132,58 @@ cleanup() {
 }
 trap cleanup EXIT
 
+REPO_DIR="$(find_existing_repo || true)"
+if [[ "$MODE" == "auto" ]]; then
+  if [[ -n "$REPO_DIR" ]]; then
+    MODE="source"
+  else
+    MODE="release"
+  fi
+fi
+
 detect_install_paths
-echo "==> Target install prefix: $BIN_DIR (shaders: $SHADER_DIR, scope=$INSTALL_SCOPE)"
+echo "==> Mode: $MODE | Target: $BIN_DIR (shaders: $SHADER_DIR, scope=$INSTALL_SCOPE)"
 
 if [[ "$MODE" == "source" ]]; then
-  REPO_DIR=""
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    TOP="$(git rev-parse --show-toplevel)"
-    if [[ -f "$TOP/meson.build" ]] && grep -q "jellyfin-tv" "$TOP/meson.build"; then
-      REPO_DIR="$TOP"
-    fi
-  fi
-
   if [[ -n "$REPO_DIR" ]]; then
-    echo "==> Updating existing git checkout at $REPO_DIR..."
-    git -C "$REPO_DIR" pull --ff-only
-  else
-    if [[ -d "$SRC_DIR/.git" ]]; then
-      echo "==> Updating cached source checkout at $SRC_DIR..."
-      git -C "$SRC_DIR" fetch --depth 1 origin main
-      git -C "$SRC_DIR" reset --hard origin/main
-    else
-      echo "==> Cloning $REPO into $SRC_DIR..."
-      mkdir -p "$(dirname "$SRC_DIR")"
-      git clone --depth 1 "https://github.com/${REPO}.git" "$SRC_DIR"
+    echo "==> Checking upstream main in $REPO_DIR..."
+    git -C "$REPO_DIR" fetch --quiet origin main
+    LOCAL_SHA="$(git -C "$REPO_DIR" rev-parse HEAD)"
+    REMOTE_SHA="$(git -C "$REPO_DIR" rev-parse origin/main)"
+    if [[ "$FORCE" -ne 1 && "$LOCAL_SHA" == "$REMOTE_SHA" && -f "$STATE_FILE" && "$(cat "$STATE_FILE")" == "source:${REMOTE_SHA}" && -x "$BIN_DIR/jellyfin-tv" ]]; then
+      echo "==> jellyfin-tv is already up to date (${REMOTE_SHA:0:7}). Pass --force to rebuild."
+      exit 0
     fi
-    REPO_DIR="$SRC_DIR"
+    if [[ "$LOCAL_SHA" != "$REMOTE_SHA" ]]; then
+      echo "==> Pulling ${LOCAL_SHA:0:7} -> ${REMOTE_SHA:0:7}..."
+      git -C "$REPO_DIR" pull --ff-only origin main
+    fi
+  else
+    REPO_DIR="$DEFAULT_SRC_DIR"
+    if [[ -e "$REPO_DIR" && ! -d "$REPO_DIR/.git" ]]; then
+      REPO_DIR="$FALLBACK_SRC_DIR"
+    fi
+    if [[ -d "$REPO_DIR/.git" ]]; then
+      git -C "$REPO_DIR" fetch --depth 1 origin main
+      git -C "$REPO_DIR" reset --hard origin/main
+    else
+      echo "==> Cloning $REPO into $REPO_DIR..."
+      mkdir -p "$(dirname "$REPO_DIR")"
+      git clone --branch main "$REPO_HTTPS" "$REPO_DIR"
+    fi
   fi
 
-  BUILD_DIR="$TMP_DIR/build"
+  BUILD_DIR="$REPO_DIR/build"
   PREFIX_ROOT="$(dirname "$BIN_DIR")"
-  echo "==> Building from source with Meson & Ninja..."
-  meson setup "$BUILD_DIR" "$REPO_DIR" --buildtype=release --prefix="$PREFIX_ROOT"
+  if [[ ! -f "$BUILD_DIR/build.ninja" ]]; then
+    echo "==> Configuring Meson build..."
+    rm -rf "$BUILD_DIR"
+    meson setup "$BUILD_DIR" "$REPO_DIR" --buildtype=release --prefix="$PREFIX_ROOT"
+  else
+    meson configure "$BUILD_DIR" --prefix="$PREFIX_ROOT" >/dev/null
+  fi
+
+  echo "==> Building & testing..."
   ninja -C "$BUILD_DIR"
   QT_QPA_PLATFORM=offscreen meson test -C "$BUILD_DIR" --print-errorlogs
 
@@ -146,12 +192,12 @@ if [[ "$MODE" == "source" ]]; then
   $USE_SUDO install -m 755 "$BUILD_DIR/jellyfin-tv" "$BIN_DIR/jellyfin-tv"
   $USE_SUDO install -m 644 "$REPO_DIR"/shaders/*.glsl "$SHADER_DIR/"
 
-  COMMIT_SHA="$(git -C "$REPO_DIR" rev-parse --short HEAD)"
+  FULL_SHA="$(git -C "$REPO_DIR" rev-parse HEAD)"
   mkdir -p "$STATE_DIR"
-  printf 'source:%s\n' "$COMMIT_SHA" > "$STATE_FILE"
+  printf 'source:%s\n' "$FULL_SHA" > "$STATE_FILE"
   install_desktop_entry
   restart_service_if_needed
-  echo "==> Updated jellyfin-tv from source ($COMMIT_SHA)!"
+  echo "==> Updated jellyfin-tv from git main (${FULL_SHA:0:7})!"
   exit 0
 fi
 
