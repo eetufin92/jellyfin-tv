@@ -121,17 +121,33 @@ cat "$ROOT_DIR/build-android/android-jellyfin-tv-deployment-settings.json" || tr
 
 cmake --build "$ROOT_DIR/build-android" --target apk --parallel
 
-APK_PATH="$(find "$ROOT_DIR/build-android" -type f -name "*.apk" | head -n 1)"
+echo "==> APKs produced under build-android/:"
+find "$ROOT_DIR/build-android" -type f -name "*.apk" -exec ls -lh {} +
+
+APK_PATH="$(find "$ROOT_DIR/build-android/android-build/build/outputs/apk" -type f -name "*-unsigned.apk" 2>/dev/null | head -n 1 || true)"
+if [[ -z "$APK_PATH" ]]; then
+  APK_PATH="$(find "$ROOT_DIR/build-android/android-build/build/outputs/apk" -type f -name "*.apk" 2>/dev/null | head -n 1 || true)"
+fi
+if [[ -z "$APK_PATH" ]]; then
+  APK_PATH="$(find "$ROOT_DIR/build-android" -type f -name "*.apk" | head -n 1)"
+fi
 if [[ -z "$APK_PATH" || ! -f "$APK_PATH" ]]; then
   echo "ERROR: Built APK not found under build-android/" >&2
+  exit 1
+fi
+echo "==> Selected APK_PATH=$APK_PATH"
+
+ZIPALIGN="$(find -L "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -r | head -n 1)"
+APKSIGNER="$(find -L "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -r | head -n 1)"
+AAPT2="$(find -L "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -r | head -n 1)"
+if [[ -z "$ZIPALIGN" || -z "$APKSIGNER" || -z "$AAPT2" ]]; then
+  echo "ERROR: Missing build-tools binaries (zipalign=$ZIPALIGN apksigner=$APKSIGNER aapt2=$AAPT2)" >&2
   exit 1
 fi
 
 OUT_APK="$ROOT_DIR/jellyfin-tv-android-arm64.apk"
 if [[ "$APK_PATH" == *-unsigned.apk ]]; then
-  echo "==> Signing release APK with debug/dev keystore for sideloading..."
-  ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -r | head -n 1)"
-  APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -r | head -n 1)"
+  echo "==> Aligning & signing release APK with dev keystore..."
   ALIGNED_APK="$WORK_DIR/aligned.apk"
   KEYSTORE="$WORK_DIR/dev-debug.keystore"
   if [[ ! -f "$KEYSTORE" ]]; then
@@ -139,12 +155,46 @@ if [[ "$APK_PATH" == *-unsigned.apk ]]; then
       -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
   fi
   "$ZIPALIGN" -f -p 4 "$APK_PATH" "$ALIGNED_APK"
-  "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
-    --out "$OUT_APK" "$ALIGNED_APK"
+  "$APKSIGNER" sign \
+    --ks "$KEYSTORE" \
+    --ks-key-alias androiddebugkey \
+    --ks-pass pass:android \
+    --key-pass pass:android \
+    --v1-signing-enabled true \
+    --v2-signing-enabled true \
+    --v3-signing-enabled true \
+    --out "$OUT_APK" \
+    "$ALIGNED_APK"
   rm -f "$ALIGNED_APK"
 else
-  cp -f "$APK_PATH" "$OUT_APK"
+  echo "==> Ensuring non-unsigned APK is aligned & signed with dev keystore..."
+  STRIPPED_APK="$WORK_DIR/stripped.apk"
+  ALIGNED_APK="$WORK_DIR/aligned.apk"
+  KEYSTORE="$WORK_DIR/dev-debug.keystore"
+  cp -f "$APK_PATH" "$STRIPPED_APK"
+  zip -d "$STRIPPED_APK" "META-INF/*" >/dev/null 2>&1 || true
+  if [[ ! -f "$KEYSTORE" ]]; then
+    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android \
+      -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+  fi
+  "$ZIPALIGN" -f -p 4 "$STRIPPED_APK" "$ALIGNED_APK"
+  "$APKSIGNER" sign \
+    --ks "$KEYSTORE" \
+    --ks-key-alias androiddebugkey \
+    --ks-pass pass:android \
+    --key-pass pass:android \
+    --v1-signing-enabled true \
+    --v2-signing-enabled true \
+    --v3-signing-enabled true \
+    --out "$OUT_APK" \
+    "$ALIGNED_APK"
+  rm -f "$STRIPPED_APK" "$ALIGNED_APK"
 fi
+
+echo "==> Verifying alignment, signature, and manifest badging..."
+"$ZIPALIGN" -c -p 4 "$OUT_APK"
+"$APKSIGNER" verify --verbose --print-certs "$OUT_APK"
+"$AAPT2" dump badging "$OUT_APK" | head -n 40
 
 sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
 echo "==> Built: $OUT_APK"
