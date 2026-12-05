@@ -42,8 +42,10 @@ set(MPVQT_GEN_DIR "" CACHE PATH "Optional path to generated MpvQt headers")
 if(MPVQT_SRC_DIR AND MPVQT_GEN_DIR)
   add_library(MpvQt STATIC
     "${MPVQT_SRC_DIR}/src/mpvabstractitem.h"
+    "${MPVQT_SRC_DIR}/src/mpvabstractitem_p.h"
     "${MPVQT_SRC_DIR}/src/mpvabstractitem.cpp"
     "${MPVQT_SRC_DIR}/src/mpvcontroller.h"
+    "${MPVQT_SRC_DIR}/src/mpvcontroller_p.h"
     "${MPVQT_SRC_DIR}/src/mpvcontroller.cpp"
     "${MPVQT_SRC_DIR}/src/mpvrenderer.h"
     "${MPVQT_SRC_DIR}/src/mpvrenderer.cpp"
