@@ -21,11 +21,13 @@ if(ANDROID)
   find_path(LIBMPV_INCLUDE_DIR mpv/client.h
     PATHS "${LIBMPV_ROOT}/include"
     NO_DEFAULT_PATH
+    NO_CMAKE_FIND_ROOT_PATH
     REQUIRED
   )
   find_library(LIBMPV_LIBRARY NAMES mpv
     PATHS "${LIBMPV_ROOT}/lib/${ANDROID_ABI}"
     NO_DEFAULT_PATH
+    NO_CMAKE_FIND_ROOT_PATH
     REQUIRED
   )
   add_library(Libmpv::Libmpv SHARED IMPORTED)
