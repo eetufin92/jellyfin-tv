@@ -52,9 +52,9 @@ fi
 
 # 2. Fetch upstream KDE MpvQt source + generate standalone headers (compiled statically into APK)
 if [[ ! -f "$MPVQT_SRC/src/mpvabstractitem.cpp" ]]; then
-  echo "==> Fetching KDE MpvQt v1.2.1 source..."
+  echo "==> Fetching KDE MpvQt v1.1.1 source..."
   rm -rf "$MPVQT_SRC"
-  git clone --depth 1 --branch v1.2.1 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC" \
+  git clone --depth 1 --branch v1.1.1 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC" \
     || git clone --depth 1 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC"
 fi
 
@@ -64,8 +64,8 @@ cat > "$MPVQT_GEN/mpvqt_export.h" <<'EOF'
 EOF
 cat > "$MPVQT_GEN/mpvqt_version.h" <<'EOF'
 #pragma once
-#define MPVQT_VERSION_STRING "1.2.1"
-#define MPVQT_VERSION 0x010201
+#define MPVQT_VERSION_STRING "1.1.1"
+#define MPVQT_VERSION 0x010101
 EOF
 cat > "$MPVQT_GEN/MpvQt/MpvAbstractItem" <<'EOF'
 #include "mpvabstractitem.h"
