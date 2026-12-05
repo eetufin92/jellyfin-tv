@@ -28,6 +28,11 @@
 #include <clocale>
 #include <cstdio>
 
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+extern "C" int av_jni_set_java_vm(void *vm, void *log_ctx);
+#endif
+
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -128,12 +133,19 @@ int main(int argc, char *argv[])
 #endif
 
     QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
+#ifndef Q_OS_ANDROID
     fmt.setRenderableType(QSurfaceFormat::OpenGL);
+#endif
     fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
     fmt.setSwapInterval(1);
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_ANDROID
+    if (JavaVM *vm = QJniEnvironment::javaVM()) {
+        av_jni_set_java_vm(vm, nullptr);
+    }
+#endif
     // Required by libmpv after QGuiApplication changes locale
     std::setlocale(LC_NUMERIC, "C");
 

@@ -1,8 +1,11 @@
 build/
 build-*/
+deps-android/
+android/assets/
 dist/
 *.tar.gz*
 *.zip*
+*.apk*
 .cache/
 *.user
 *.autosave

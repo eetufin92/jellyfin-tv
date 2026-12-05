@@ -152,6 +152,6 @@ test_display_exe = executable(
   'test_display_mode',
   ['tests/test_display_mode.cpp', 'src/system/DisplayModeController.cpp', 'src/core/AppConfig.cpp', moc_display_test],
   include_directories: inc_src,
-  dependencies: [qt6_deps, qt6_test_dep],
+  dependencies: [qt6_deps, qt6_test_dep] + platform_deps,
 )
 test('display_mode', test_display_exe)

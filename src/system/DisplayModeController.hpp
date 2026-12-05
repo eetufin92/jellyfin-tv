@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QByteArray>
+#include <QHash>
 #include <QLocalSocket>
 #include <QObject>
 #include <QString>
@@ -26,7 +28,7 @@ public:
     explicit DisplayModeController(AppConfig *config, QObject *parent = nullptr);
     ~DisplayModeController() override;
 
-    bool isAvailable() const { return !m_swaySockPath.isEmpty(); }
+    bool isAvailable() const { return !m_swaySockPath.isEmpty() || m_winAvailable; }
     QString currentMode() const { return m_currentMode; }
     QString targetMode() const { return m_targetMode; }
     QString desktopMode() const { return m_desktopMode; }
@@ -53,6 +55,7 @@ Q_SIGNALS:
 private:
     void subscribeSwayEvents();
     void queryOutputsAndEvaluate();
+    void probeWindowsModesAndEvaluate();
     void sendSwayCommand(const QString &cmd);
     bool isSplitOrPipActive() const;
     void applyTargetMode(const QString &targetMode);
@@ -65,6 +68,10 @@ private:
     QTimer m_evaluateDebounce;
 
     QString m_swaySockPath;
+    bool m_winAvailable = false;
+    bool m_winModeChanged = false;
+    QString m_winDeviceName;
+    QHash<QString, QByteArray> m_winModes;
     QString m_outputName = QStringLiteral("DP-1");
     QString m_desktopMode;
     QString m_currentMode;

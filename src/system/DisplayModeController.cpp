@@ -4,13 +4,23 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QWindow>
 #include <QtEndian>
 
 #include <cmath>
 #include <cstring>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 static constexpr const char kIpcMagic[] = "i3-ipc";
 static constexpr quint32 kIpcRunCommand = 0;
@@ -26,7 +36,13 @@ DisplayModeController::DisplayModeController(AppConfig *config, QObject *parent)
 {
     m_evaluateDebounce.setSingleShot(true);
     m_evaluateDebounce.setInterval(120);
-    connect(&m_evaluateDebounce, &QTimer::timeout, this, &DisplayModeController::queryOutputsAndEvaluate);
+    connect(&m_evaluateDebounce, &QTimer::timeout, this, [this]() {
+        if (m_winAvailable) {
+            probeWindowsModesAndEvaluate();
+        } else {
+            queryOutputsAndEvaluate();
+        }
+    });
 
     connect(&m_eventSocket, &QLocalSocket::readyRead, this, [this]() {
         m_eventBuffer.append(m_eventSocket.readAll());
@@ -54,6 +70,12 @@ DisplayModeController::DisplayModeController(AppConfig *config, QObject *parent)
 
 DisplayModeController::~DisplayModeController()
 {
+#ifdef Q_OS_WIN
+    if (m_winModeChanged && !m_winDeviceName.isEmpty()) {
+        const auto wide = m_winDeviceName.toStdWString();
+        ChangeDisplaySettingsExW(wide.c_str(), nullptr, nullptr, 0, nullptr);
+    }
+#endif
     if (!m_swaySockPath.isEmpty() && !m_desktopMode.isEmpty() && m_currentMode != m_desktopMode) {
         sendSwayCommand(QStringLiteral("output %1 mode %2").arg(m_outputName, m_desktopMode));
     }
@@ -112,8 +134,23 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
         return fallback;
     }
 
-    // If actual Sway output modes were probed, pick the best matching resolution + refresh
+    // If actual output modes were probed, pick matching resolution + refresh
     if (!availableModes.isEmpty()) {
+        if (policy == QStringLiteral("refresh")) {
+            static const QRegularExpression resRe(QStringLiteral(R"(^(\d+)x(\d+)@)"));
+            const QRegularExpressionMatch mRes = resRe.match(fallback);
+            const int deskW = mRes.hasMatch() ? mRes.captured(1).toInt() : 0;
+            const int deskH = mRes.hasMatch() ? mRes.captured(2).toInt() : 0;
+            if (deskW > 0 && deskH > 0) {
+                for (const OutputModeEntry &m : availableModes) {
+                    if (m.width == deskW && m.height == deskH && std::abs(m.refreshHz - targetHz) < 0.012) {
+                        return m.modeString;
+                    }
+                }
+            }
+            return fallback;
+        }
+
         const int preferredHeight = want4k ? 2160 : 1080;
         for (const OutputModeEntry &m : availableModes) {
             if (m.height == preferredHeight && std::abs(m.refreshHz - targetHz) < 0.012) {
@@ -126,6 +163,10 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
                 return m.modeString;
             }
         }
+        return fallback;
+    }
+
+    if (policy == QStringLiteral("refresh")) {
         return fallback;
     }
 
@@ -161,6 +202,11 @@ void DisplayModeController::start()
             }
         }
     }
+#ifdef Q_OS_WIN
+    if (m_swaySockPath.isEmpty()) {
+        probeWindowsModesAndEvaluate();
+    }
+#endif
     Q_EMIT availableChanged();
     if (!m_swaySockPath.isEmpty()) {
         subscribeSwayEvents();
@@ -186,7 +232,7 @@ void DisplayModeController::updatePlaybackState(bool playing, int videoHeight, d
     m_videoHeight = videoHeight;
     m_fps = fps;
     m_shaderActive = (shaderProfile != QStringLiteral("off"));
-    if (m_swaySockPath.isEmpty()) {
+    if (!isAvailable()) {
         if (m_playing && m_videoHeight > 0 && m_fps > 0.0) {
             Q_EMIT modeReadyNoSwitch();
         }
@@ -208,7 +254,7 @@ void DisplayModeController::restoreDesktopMode()
         m_targetMode.clear();
         Q_EMIT targetModeChanged();
     }
-    if (!m_swaySockPath.isEmpty()) {
+    if (isAvailable()) {
         applyTargetMode(m_desktopMode);
     }
 }
@@ -366,8 +412,151 @@ void DisplayModeController::queryOutputsAndEvaluate()
     applyTargetMode(target);
 }
 
+void DisplayModeController::probeWindowsModesAndEvaluate()
+{
+#ifdef Q_OS_WIN
+    HWND hwnd = nullptr;
+    if (QWindow *fw = QGuiApplication::focusWindow()) {
+        hwnd = reinterpret_cast<HWND>(fw->winId());
+    } else if (!QGuiApplication::topLevelWindows().isEmpty()) {
+        hwnd = reinterpret_cast<HWND>(QGuiApplication::topLevelWindows().constFirst()->winId());
+    }
+    HMONITOR hMon = hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                         : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (!hMon || !GetMonitorInfoW(hMon, &mi)) {
+        return;
+    }
+
+    const QString devName = QString::fromWCharArray(mi.szDevice);
+    if (m_winModeChanged && !m_winDeviceName.isEmpty() && devName != m_winDeviceName) {
+        const auto oldWide = m_winDeviceName.toStdWString();
+        ChangeDisplaySettingsExW(oldWide.c_str(), nullptr, nullptr, 0, nullptr);
+        m_winModeChanged = false;
+    }
+    m_winDeviceName = devName;
+
+    auto winFreqToDouble = [](DWORD freq) -> double {
+        if (freq == 23) return 23.976;
+        if (freq == 59) return 59.94;
+        if (freq == 119) return 119.88;
+        return static_cast<double>(freq);
+    };
+    auto formatWinMode = [&](DWORD w, DWORD h, DWORD freq) -> QString {
+        if (freq == 23) return QStringLiteral("%1x%2@23.976Hz").arg(w).arg(h);
+        if (freq == 59) return QStringLiteral("%1x%2@59.94Hz").arg(w).arg(h);
+        if (freq == 119) return QStringLiteral("%1x%2@119.88Hz").arg(w).arg(h);
+        return QStringLiteral("%1x%2@%3Hz").arg(w).arg(h).arg(freq);
+    };
+
+    const auto wideDev = m_winDeviceName.toStdWString();
+    DEVMODEW curDm{};
+    curDm.dmSize = sizeof(curDm);
+    if (EnumDisplaySettingsW(wideDev.c_str(), ENUM_CURRENT_SETTINGS, &curDm)) {
+        const QString curStr = formatWinMode(curDm.dmPelsWidth, curDm.dmPelsHeight, curDm.dmDisplayFrequency);
+        m_currentMode = curStr;
+        if (!m_playing && !m_winModeChanged) {
+            m_desktopMode = curStr;
+        }
+    }
+
+    m_availableModes.clear();
+    m_winModes.clear();
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    for (DWORD i = 0; EnumDisplaySettingsW(wideDev.c_str(), i, &dm); ++i) {
+        if (dm.dmBitsPerPel != 32 || dm.dmDisplayOrientation != DMDO_DEFAULT) {
+            dm.dmSize = sizeof(dm);
+            continue;
+        }
+        if (dm.dmPelsWidth < 1280 || dm.dmPelsHeight < 720 || dm.dmDisplayFrequency < 23) {
+            dm.dmSize = sizeof(dm);
+            continue;
+        }
+        const QString modeStr = formatWinMode(dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency);
+        if (!m_winModes.contains(modeStr) || dm.dmDisplayFixedOutput == DMDFO_DEFAULT) {
+            if (!m_winModes.contains(modeStr)) {
+                OutputModeEntry entry;
+                entry.width = static_cast<int>(dm.dmPelsWidth);
+                entry.height = static_cast<int>(dm.dmPelsHeight);
+                entry.refreshHz = winFreqToDouble(dm.dmDisplayFrequency);
+                entry.modeString = modeStr;
+                m_availableModes.append(entry);
+            }
+            m_winModes.insert(modeStr, QByteArray(reinterpret_cast<const char *>(&dm), sizeof(dm)));
+        }
+        dm = DEVMODEW{};
+        dm.dmSize = sizeof(dm);
+    }
+
+    if (!m_winAvailable && !m_availableModes.isEmpty()) {
+        m_winAvailable = true;
+        Q_EMIT availableChanged();
+    }
+
+    if (!m_playing || m_videoHeight <= 0 || m_fps <= 0.0) {
+        applyTargetMode(m_desktopMode);
+        return;
+    }
+
+    const QString target = chooseModeForMedia(m_config ? m_config->displayModePolicy() : QStringLiteral("off"),
+                                                m_fps,
+                                                m_videoHeight,
+                                                m_shaderActive,
+                                                m_availableModes,
+                                                m_desktopMode);
+    if (target == m_currentMode) {
+        Q_EMIT modeReadyNoSwitch();
+        return;
+    }
+    applyTargetMode(target);
+#endif
+}
+
 void DisplayModeController::applyTargetMode(const QString &targetMode)
 {
+#ifdef Q_OS_WIN
+    if (m_winAvailable && m_swaySockPath.isEmpty()) {
+        if (targetMode.isEmpty() || targetMode == m_currentMode || m_winDeviceName.isEmpty()) {
+            return;
+        }
+        const auto wideDev = m_winDeviceName.toStdWString();
+        if (targetMode == m_desktopMode) {
+            if (m_winModeChanged) {
+                ChangeDisplaySettingsExW(wideDev.c_str(), nullptr, nullptr, 0, nullptr);
+                m_winModeChanged = false;
+            }
+            if (!m_targetMode.isEmpty()) {
+                m_targetMode.clear();
+                Q_EMIT targetModeChanged();
+            }
+            m_currentMode = m_desktopMode;
+            Q_EMIT currentModeChanged();
+            return;
+        }
+        const QByteArray raw = m_winModes.value(targetMode);
+        if (raw.size() == sizeof(DEVMODEW)) {
+            DEVMODEW dm{};
+            std::memcpy(&dm, raw.constData(), sizeof(dm));
+            if (ChangeDisplaySettingsExW(wideDev.c_str(), &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+                m_winModeChanged = true;
+                if (m_targetMode != targetMode) {
+                    m_targetMode = targetMode;
+                    Q_EMIT targetModeChanged();
+                }
+                m_currentMode = targetMode;
+                Q_EMIT currentModeChanged();
+                if (m_playing && m_config && m_config->modeSwitchDelayMs() > 0) {
+                    Q_EMIT modeSwitched(targetMode, m_config->modeSwitchDelayMs());
+                }
+            } else if (m_playing) {
+                Q_EMIT modeReadyNoSwitch();
+            }
+        }
+        return;
+    }
+#endif
     if (targetMode.isEmpty() || targetMode == m_currentMode || m_outputName.isEmpty()) {
         return;
     }

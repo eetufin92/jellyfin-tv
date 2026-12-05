@@ -45,7 +45,20 @@ FocusScope {
                 title: "UI & Text Size",
                 subtitle: "Adjust overall interface and text scaling for TV viewing distance",
                 value: Math.round(AppConfig.uiScaleMultiplier * 100) + "%"
-            },
+            }
+        ]
+
+        if (Qt.platform.os !== "android") {
+            rows.push({
+                rowId: "windowmode",
+                libId: "",
+                title: "Window Mode",
+                subtitle: "Switch between Fullscreen and resizable Windowed mode (F11 / Alt+Enter)",
+                value: AppConfig.windowMode === "windowed" ? "Windowed" : "Fullscreen"
+            })
+        }
+
+        rows.push(
             {
                 rowId: "autoskip",
                 libId: "",
@@ -81,21 +94,23 @@ FocusScope {
                 subtitle: "Fallback preset when no library or series override is set",
                 value: Presets.presetName(Presets.globalDefaultId)
             }
-        ]
+        )
 
         if (DisplayMode.available) {
             rows.push({
                 rowId: "displaymode",
                 libId: "",
-                title: "TV Refresh-Rate Mode Switching",
-                subtitle: "Cinema Match switches Sway output to match video FPS (4K when Anime4K is active)",
-                value: AppConfig.displayModePolicy === "cinema" ? "Cinema Match" : "Off"
+                title: "Dynamic Resolution & Refresh Switching",
+                subtitle: "Matches display resolution and/or refresh rate to video FPS during playback",
+                value: AppConfig.displayModePolicy === "cinema"
+                       ? "Cinema Match (Res + Hz)"
+                       : (AppConfig.displayModePolicy === "refresh" ? "Refresh Rate Only" : "Off")
             })
             rows.push({
                 rowId: "modedelay",
                 libId: "",
                 title: "Mode Switch Playback Delay",
-                subtitle: "Pause briefly after switching TV resolution/refresh rate so HDMI audio/video syncs",
+                subtitle: "Pause briefly after switching resolution/refresh rate so audio/video syncs",
                 value: AppConfig.modeSwitchDelayMs === 0 ? "Off (0s)" : ((AppConfig.modeSwitchDelayMs / 1000.0).toFixed(1) + "s")
             })
         }
@@ -107,6 +122,31 @@ FocusScope {
             subtitle: "Smooths 23.976fps pans when not in 1:1 Cinema Match mode",
             value: AppConfig.useDisplayResample ? "ON" : "OFF"
         })
+
+        rows.push({
+            rowId: "hdrtonemap",
+            libId: "",
+            title: "HDR → SDR Tone Mapping",
+            subtitle: "Controls how HDR video maps to SDR/FBO displays (Fast skips dynamic peak compute)",
+            value: {
+                "auto": "Auto",
+                "bt.2446a": "BT.2446a (Fast)",
+                "bt.2446a-hq": "BT.2446a (HQ Peak)",
+                "spline": "Spline (Fast)",
+                "spline-hq": "Spline (HQ Peak)",
+                "clip": "Clip"
+            }[AppConfig.hdrToneMapping] || "Auto"
+        })
+
+        if (Playback.touchGesturesSupported) {
+            rows.push({
+                rowId: "touchgestures",
+                libId: "",
+                title: "Video Touch Gestures",
+                subtitle: "Swipe for brightness, volume & seek; double-tap to skip/pause; hold for 2x; pinch to fill",
+                value: AppConfig.touchGesturesEnabled ? "ON" : "OFF"
+            })
+        }
 
         if (LosslessScaling.installed) {
             rows.push({
@@ -189,8 +229,15 @@ FocusScope {
 
     function activateRow(row) {
         if (row.rowId === "uiscale") {
+            var scaleSteps = [0.85, 1.0, 1.15, 1.25, 1.45, 1.65, 1.85]
             var cur = AppConfig.uiScaleMultiplier
-            AppConfig.uiScaleMultiplier = cur < 1.35 ? 1.45 : (cur < 1.55 ? 1.65 : (cur < 1.75 ? 1.85 : 1.25))
+            var nextScale = scaleSteps[0]
+            for (var si = 0; si < scaleSteps.length; ++si) {
+                if (scaleSteps[si] > cur + 0.03) { nextScale = scaleSteps[si]; break }
+            }
+            AppConfig.uiScaleMultiplier = nextScale
+        } else if (row.rowId === "windowmode") {
+            AppConfig.windowMode = (AppConfig.windowMode === "windowed") ? "fullscreen" : "windowed"
         } else if (row.rowId === "autoskip") {
             AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
         } else if (row.rowId === "autoplay") {
@@ -204,7 +251,8 @@ FocusScope {
         } else if (row.rowId === "globalpreset") {
             Presets.globalDefaultId = cyclePresetId(Presets.globalDefaultId, false)
         } else if (row.rowId === "displaymode") {
-            AppConfig.displayModePolicy = (AppConfig.displayModePolicy === "cinema") ? "off" : "cinema"
+            var dp = AppConfig.displayModePolicy
+            AppConfig.displayModePolicy = (dp === "off") ? "cinema" : (dp === "cinema" ? "refresh" : "off")
         } else if (row.rowId === "modedelay") {
             var d = AppConfig.modeSwitchDelayMs
             var steps = [0, 1000, 1500, 2000, 2500, 3000, 4000, 5000]
@@ -215,6 +263,12 @@ FocusScope {
             AppConfig.modeSwitchDelayMs = next
         } else if (row.rowId === "resample") {
             AppConfig.useDisplayResample = !AppConfig.useDisplayResample
+        } else if (row.rowId === "hdrtonemap") {
+            var tmOrder = ["auto", "bt.2446a", "bt.2446a-hq", "spline", "spline-hq", "clip"]
+            var tmIdx = tmOrder.indexOf(AppConfig.hdrToneMapping)
+            AppConfig.hdrToneMapping = tmOrder[(tmIdx + 1) % tmOrder.length]
+        } else if (row.rowId === "touchgestures") {
+            AppConfig.touchGesturesEnabled = !AppConfig.touchGesturesEnabled
         } else if (row.rowId === "losslessscaling") {
             var ls = AppConfig.losslessScalingMode
             AppConfig.losslessScalingMode = (ls === "off") ? "borderless" : (ls === "borderless" ? "auto" : "off")

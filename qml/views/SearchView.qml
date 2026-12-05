@@ -51,6 +51,7 @@ FocusScope {
                 border.width: 2
 
                 Text {
+                    visible: Qt.platform.os !== "android"
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -59,6 +60,32 @@ FocusScope {
                     color: root.query.length > 0 ? Theme.textPrimary : Theme.textMuted
                     font.pixelSize: Theme.px(24)
                     elide: Text.ElideRight
+                }
+                TextInput {
+                    id: searchNativeInput
+                    visible: Qt.platform.os === "android"
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: Theme.px(18)
+                    text: root.query
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.px(24)
+                    clip: true
+                    onTextEdited: {
+                        osk.textValue = text
+                        root.query = text
+                        searchDebounce.restart()
+                    }
+                    onAccepted: if (resultsGrid.count > 0) resultsGrid.forceActiveFocus()
+                    Text {
+                        anchors.fill: parent
+                        visible: searchNativeInput.text.length === 0
+                        text: "Tap to search…"
+                        color: Theme.textMuted
+                        font.pixelSize: Theme.px(24)
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
 

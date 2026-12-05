@@ -8,6 +8,7 @@
     <file>qml/components/TopNavBar.qml</file>
     <file>qml/components/OnScreenKeyboard.qml</file>
     <file>qml/components/PlayerOsd.qml</file>
+    <file>qml/components/MobilePlayerGestures.qml</file>
     <file>qml/components/ToastBanner.qml</file>
     <file>qml/components/ItemContextMenu.qml</file>
     <file>qml/views/LoginView.qml</file>

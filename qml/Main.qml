@@ -6,23 +6,58 @@ import "views"
 
 Window {
     id: win
-    width: 2560
-    height: 1440
+    width: (Qt.platform.os !== "android" && AppConfig.windowMode === "windowed") ? Math.min(1600, Math.round(Screen.desktopAvailableWidth * 0.78)) : 2560
+    height: (Qt.platform.os !== "android" && AppConfig.windowMode === "windowed") ? Math.min(900, Math.round(Screen.desktopAvailableHeight * 0.78)) : 1440
+    minimumWidth: Qt.platform.os !== "android" ? 800 : 0
+    minimumHeight: Qt.platform.os !== "android" ? 450 : 0
     visible: true
-    flags: LosslessScaling.useBorderlessWindow ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
-    visibility: LosslessScaling.useBorderlessWindow ? Window.Maximized : Window.FullScreen
+    flags: (Qt.platform.os !== "android" && LosslessScaling.useBorderlessWindow) ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
+    visibility: {
+        if (Qt.platform.os === "android") return Window.FullScreen
+        if (LosslessScaling.useBorderlessWindow) return Window.Maximized
+        return AppConfig.windowMode === "windowed" ? Window.Windowed : Window.FullScreen
+    }
     color: Theme.bgBase
     title: "jellyfin-tv"
 
+    function applyWindowedGeometry() {
+        if (Qt.platform.os === "android" || LosslessScaling.useBorderlessWindow) return
+        if (AppConfig.windowMode === "windowed") {
+            var targetW = Math.max(960, Math.min(1600, Math.round(Screen.desktopAvailableWidth * 0.75)))
+            var targetH = Math.max(540, Math.min(900, Math.round(Screen.desktopAvailableHeight * 0.75)))
+            win.width = targetW
+            win.height = targetH
+            win.x = Screen.virtualX + Math.round((Screen.desktopAvailableWidth - targetW) / 2)
+            win.y = Screen.virtualY + Math.round((Screen.desktopAvailableHeight - targetH) / 2)
+        }
+    }
+
+    function toggleDesktopWindowMode() {
+        if (Qt.platform.os === "android") return
+        AppConfig.windowMode = (AppConfig.windowMode === "windowed") ? "fullscreen" : "windowed"
+    }
+
+    onClosing: function(close) {
+        if (Qt.platform.os === "android"
+                && (contextMenu.opened || (currentRoute !== "home" && currentRoute !== "login"))) {
+            close.accepted = false
+            goBack()
+        }
+    }
+
     function updateScale() {
-        Theme.baseScale = Math.max(0.5, height / 1440.0)
+        Theme.baseScale = Math.max(0.45, Math.min(height / 1440.0, width / 2560.0))
         Theme.userScale = AppConfig.uiScaleMultiplier
     }
 
-    // Keep UI cleanly scaled whether Sway switches DP-1 to 1080p, 1440p, or 4K
+    // Keep UI cleanly scaled across windowed resize, Sway 1080p/1440p/4K, and Android tablets
+    onWidthChanged: updateScale()
     onHeightChanged: updateScale()
     Component.onCompleted: {
         updateScale()
+        if (AppConfig.windowMode === "windowed") {
+            Qt.callLater(applyWindowedGeometry)
+        }
         Qt.callLater(focusCurrentView)
     }
     onActiveChanged: {
@@ -90,8 +125,15 @@ Window {
 
     Connections {
         target: AppConfig
+        property string lastWindowMode: AppConfig.windowMode
         function onConfigChanged() {
             win.updateScale()
+            if (AppConfig.windowMode !== lastWindowMode) {
+                lastWindowMode = AppConfig.windowMode
+                if (AppConfig.windowMode === "windowed") {
+                    Qt.callLater(win.applyWindowedGeometry)
+                }
+            }
             if (!AppConfig.isAuthenticated && win.currentRoute !== "login") {
                 win.routeStack = []
                 win.currentRoute = "login"
@@ -135,7 +177,10 @@ Window {
         focus: true
 
         Keys.onPressed: function(e) {
-            if (e.key === Qt.Key_Up || e.key === Qt.Key_Down || e.key === Qt.Key_Left || e.key === Qt.Key_Right
+            if (Qt.platform.os !== "android" && (e.key === Qt.Key_F11 || ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.AltModifier)))) {
+                win.toggleDesktopWindowMode()
+                e.accepted = true
+            } else if (e.key === Qt.Key_Up || e.key === Qt.Key_Down || e.key === Qt.Key_Left || e.key === Qt.Key_Right
                 || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
                 win.focusCurrentView()
                 e.accepted = true
@@ -244,6 +289,8 @@ Window {
                 activeTab = "settings"
                 win.navigateTo("settings")
             }
+            onToggleWindowMode: win.toggleDesktopWindowMode()
+            onCloseAppRequested: Qt.quit()
             onNavigateDown: win.focusCurrentView()
         }
 

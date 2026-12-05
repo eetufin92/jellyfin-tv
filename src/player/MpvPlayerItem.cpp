@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QVariantMap>
@@ -24,11 +25,17 @@ MpvPlayerItem::MpvPlayerItem(QQuickItem *parent)
 void MpvPlayerItem::onMpvReady()
 {
     m_ready = true;
+#ifdef Q_OS_ANDROID
+    setProperty(QStringLiteral("hwdec"), QStringLiteral("mediacodec-copy"));
+    setProperty(QStringLiteral("ao"), QStringLiteral("audiotrack,opensles"));
+#elif defined(Q_OS_WIN)
     setProperty(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
-#ifdef Q_OS_WIN
     setProperty(QStringLiteral("ao"), QStringLiteral("wasapi"));
 #elif defined(Q_OS_LINUX)
+    setProperty(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
     setProperty(QStringLiteral("ao"), QStringLiteral("pipewire,pulse"));
+#else
+    setProperty(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
 #endif
     setProperty(QStringLiteral("client-name"), QStringLiteral("jellyfin-tv"));
     setProperty(QStringLiteral("keep-open"), QStringLiteral("yes"));
@@ -41,6 +48,9 @@ void MpvPlayerItem::onMpvReady()
     setProperty(QStringLiteral("sub-border-size"), 2.5);
     setProperty(QStringLiteral("osd-level"), 0);
     setDisplayResample(m_displayResample);
+    setHdrToneMapping(m_hdrToneMapping);
+    setProperty(QStringLiteral("speed"), m_playbackSpeed);
+    setProperty(QStringLiteral("panscan"), m_panscan);
     applyShaders();
 
     observeProperty(QStringLiteral("time-pos"), MPV_FORMAT_DOUBLE);
@@ -100,6 +110,7 @@ void MpvPlayerItem::loadMedia(const QString &url,
     setProperty(QStringLiteral("aid"), aid > 0 ? QVariant(aid) : QVariant(QStringLiteral("auto")));
     setProperty(QStringLiteral("sid"), sid > 0 ? QVariant(sid) : QVariant(QStringLiteral("no")));
     setSubDelay(0.0);
+    setPlaybackSpeed(1.0);
     setProperty(QStringLiteral("pause"), startPaused);
 
     command(QStringList{QStringLiteral("loadfile"), url, QStringLiteral("replace")});
@@ -114,6 +125,8 @@ void MpvPlayerItem::stopMedia()
     m_containerFps = 0.0;
     Q_EMIT mediaLoadedChanged();
     Q_EMIT videoParamsChanged();
+    setPlaybackSpeed(1.0);
+    setPanscan(0.0);
     if (m_ready) {
         command(QStringList{QStringLiteral("stop")});
     }
@@ -208,8 +221,77 @@ void MpvPlayerItem::setDisplayResample(bool enabled)
     }
 }
 
+void MpvPlayerItem::setHdrToneMapping(const QString &mode)
+{
+    m_hdrToneMapping = mode.isEmpty() ? QStringLiteral("auto") : mode;
+    if (!m_ready) return;
+
+    if (m_hdrToneMapping == QStringLiteral("bt.2446a-hq")) {
+        setProperty(QStringLiteral("tone-mapping"), QStringLiteral("bt.2446a"));
+        setProperty(QStringLiteral("hdr-compute-peak"), true);
+    } else if (m_hdrToneMapping == QStringLiteral("bt.2446a")) {
+        setProperty(QStringLiteral("tone-mapping"), QStringLiteral("bt.2446a"));
+        setProperty(QStringLiteral("hdr-compute-peak"), false);
+    } else if (m_hdrToneMapping == QStringLiteral("spline-hq")) {
+        setProperty(QStringLiteral("tone-mapping"), QStringLiteral("spline"));
+        setProperty(QStringLiteral("hdr-compute-peak"), true);
+    } else if (m_hdrToneMapping == QStringLiteral("spline")) {
+        setProperty(QStringLiteral("tone-mapping"), QStringLiteral("spline"));
+        setProperty(QStringLiteral("hdr-compute-peak"), false);
+    } else if (m_hdrToneMapping == QStringLiteral("clip")) {
+        setProperty(QStringLiteral("tone-mapping"), QStringLiteral("clip"));
+        setProperty(QStringLiteral("hdr-compute-peak"), false);
+    } else {
+        setProperty(QStringLiteral("tone-mapping"), QStringLiteral("auto"));
+        setProperty(QStringLiteral("hdr-compute-peak"), QStringLiteral("auto"));
+    }
+}
+
+void MpvPlayerItem::setPlaybackSpeed(double speed)
+{
+    const double clamped = qBound(0.25, speed, 4.0);
+    if (qFuzzyCompare(m_playbackSpeed, clamped) && m_ready) {
+        return;
+    }
+    m_playbackSpeed = clamped;
+    if (m_ready) {
+        setProperty(QStringLiteral("speed"), m_playbackSpeed);
+    }
+    Q_EMIT playbackSpeedChanged();
+}
+
+void MpvPlayerItem::setPanscan(double panscan)
+{
+    const double clamped = qBound(0.0, panscan, 1.0);
+    if (qFuzzyCompare(m_panscan + 1.0, clamped + 1.0) && m_ready) {
+        return;
+    }
+    m_panscan = clamped;
+    if (m_ready) {
+        setProperty(QStringLiteral("panscan"), m_panscan);
+    }
+    Q_EMIT panscanChanged();
+}
+
 QString MpvPlayerItem::resolveShaderDirectory() const
 {
+#ifdef Q_OS_ANDROID
+    const QString writableDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/shaders");
+    if (!QFileInfo::exists(writableDir + QStringLiteral("/Anime4K_Clamp_Highlights.glsl"))) {
+        QDir().mkpath(writableDir);
+        const QDir assetDir(QStringLiteral("assets:/shaders"));
+        const QStringList glsls = assetDir.entryList({QStringLiteral("*.glsl")}, QDir::Files);
+        for (const QString &f : glsls) {
+            const QString dst = writableDir + QLatin1Char('/') + f;
+            if (!QFileInfo::exists(dst)) {
+                QFile::copy(QStringLiteral("assets:/shaders/") + f, dst);
+            }
+        }
+    }
+    if (QFileInfo::exists(writableDir + QStringLiteral("/Anime4K_Clamp_Highlights.glsl"))) {
+        return writableDir;
+    }
+#endif
     const QStringList candidates{
         QCoreApplication::applicationDirPath() + QStringLiteral("/shaders"),
         QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/jellyfin-tv/shaders"),

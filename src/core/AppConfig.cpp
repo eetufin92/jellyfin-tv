@@ -101,7 +101,9 @@ void AppConfig::setSeekStepSec(int seconds)
 
 void AppConfig::setDisplayModePolicy(const QString &policy)
 {
-    const QString clean = (policy == QStringLiteral("off")) ? QStringLiteral("off") : QStringLiteral("cinema");
+    QString clean = QStringLiteral("cinema");
+    if (policy == QStringLiteral("off")) clean = QStringLiteral("off");
+    else if (policy == QStringLiteral("refresh")) clean = QStringLiteral("refresh");
     if (m_displayModePolicy == clean) return;
     m_displayModePolicy = clean;
     save();
@@ -143,7 +145,7 @@ void AppConfig::setOutroRegex(const QString &pattern)
 
 void AppConfig::setUiScaleMultiplier(double scale)
 {
-    const double clamped = qBound(1.0, scale, 2.0);
+    const double clamped = qBound(0.6, scale, 2.0);
     if (qFuzzyCompare(m_uiScaleMultiplier, clamped)) return;
     m_uiScaleMultiplier = clamped;
     save();
@@ -166,6 +168,40 @@ void AppConfig::setLosslessScalingMode(const QString &mode)
     }
     if (m_losslessScalingMode == clean) return;
     m_losslessScalingMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setHdrToneMapping(const QString &mode)
+{
+    static const QStringList valid{
+        QStringLiteral("auto"),
+        QStringLiteral("bt.2446a"),
+        QStringLiteral("bt.2446a-hq"),
+        QStringLiteral("spline"),
+        QStringLiteral("spline-hq"),
+        QStringLiteral("clip"),
+    };
+    const QString clean = valid.contains(mode) ? mode : QStringLiteral("auto");
+    if (m_hdrToneMapping == clean) return;
+    m_hdrToneMapping = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setTouchGesturesEnabled(bool enabled)
+{
+    if (m_touchGesturesEnabled == enabled) return;
+    m_touchGesturesEnabled = enabled;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setWindowMode(const QString &mode)
+{
+    const QString clean = (mode == QStringLiteral("windowed")) ? QStringLiteral("windowed") : QStringLiteral("fullscreen");
+    if (m_windowMode == clean) return;
+    m_windowMode = clean;
     save();
     Q_EMIT configChanged();
 }
@@ -198,20 +234,37 @@ bool AppConfig::load()
     m_autoPlayNext = obj.value(QStringLiteral("autoPlayNext")).toBool(true);
     m_nextUpCountdownSec = qBound(3, obj.value(QStringLiteral("nextUpCountdownSec")).toInt(10), 30);
     m_seekStepSec = qBound(5, obj.value(QStringLiteral("seekStepSec")).toInt(10), 60);
-    m_displayModePolicy = obj.value(QStringLiteral("displayModePolicy")).toString(QStringLiteral("cinema"));
-    if (m_displayModePolicy != QStringLiteral("off")) {
+#ifdef Q_OS_WIN
+    const QString defaultDisplayPolicy = QStringLiteral("off");
+#else
+    const QString defaultDisplayPolicy = QStringLiteral("cinema");
+#endif
+    m_displayModePolicy = obj.value(QStringLiteral("displayModePolicy")).toString(defaultDisplayPolicy);
+    if (m_displayModePolicy != QStringLiteral("off") && m_displayModePolicy != QStringLiteral("refresh")) {
         m_displayModePolicy = QStringLiteral("cinema");
     }
     m_modeSwitchDelayMs = qBound(0, obj.value(QStringLiteral("modeSwitchDelayMs")).toInt(2000), 10000);
     m_useDisplayResample = obj.value(QStringLiteral("useDisplayResample")).toBool(true);
     m_introRegex = obj.value(QStringLiteral("introRegex")).toString(m_introRegex);
     m_outroRegex = obj.value(QStringLiteral("outroRegex")).toString(m_outroRegex);
-    m_uiScaleMultiplier = qBound(1.0, obj.value(QStringLiteral("uiScaleMultiplier")).toDouble(1.45), 2.0);
+#ifdef Q_OS_ANDROID
+    constexpr double kDefaultScale = 1.0;
+    const QString defaultToneMap = QStringLiteral("bt.2446a-hq");
+#else
+    constexpr double kDefaultScale = 1.45;
+    const QString defaultToneMap = QStringLiteral("auto");
+#endif
+    m_uiScaleMultiplier = qBound(0.6, obj.value(QStringLiteral("uiScaleMultiplier")).toDouble(kDefaultScale), 2.0);
     m_hideWatchedEpisodes = obj.value(QStringLiteral("hideWatchedEpisodes")).toBool(false);
     m_losslessScalingMode = obj.value(QStringLiteral("losslessScalingMode")).toString(QStringLiteral("off"));
     if (m_losslessScalingMode != QStringLiteral("borderless") && m_losslessScalingMode != QStringLiteral("auto")) {
         m_losslessScalingMode = QStringLiteral("off");
     }
+    m_hdrToneMapping = obj.value(QStringLiteral("hdrToneMapping")).toString(defaultToneMap);
+    m_touchGesturesEnabled = obj.value(QStringLiteral("touchGesturesEnabled")).toBool(true);
+    m_windowMode = (obj.value(QStringLiteral("windowMode")).toString(QStringLiteral("fullscreen")) == QStringLiteral("windowed"))
+                       ? QStringLiteral("windowed")
+                       : QStringLiteral("fullscreen");
     return true;
 }
 
@@ -238,6 +291,9 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("uiScaleMultiplier"), m_uiScaleMultiplier);
     obj.insert(QStringLiteral("hideWatchedEpisodes"), m_hideWatchedEpisodes);
     obj.insert(QStringLiteral("losslessScalingMode"), m_losslessScalingMode);
+    obj.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
+    obj.insert(QStringLiteral("touchGesturesEnabled"), m_touchGesturesEnabled);
+    obj.insert(QStringLiteral("windowMode"), m_windowMode);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

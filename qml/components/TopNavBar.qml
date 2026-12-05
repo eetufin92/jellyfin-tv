@@ -13,6 +13,8 @@ FocusScope {
     signal selectSearch()
     signal triggerRefresh()
     signal selectSettings()
+    signal toggleWindowMode()
+    signal closeAppRequested()
     signal navigateDown()
 
     width: parent ? parent.width : Theme.px(1920)
@@ -141,25 +143,86 @@ FocusScope {
         }
     }
 
-    // Subtle live WebSocket status dot on far right
+    // Right side: Desktop window/exit controls + live WebSocket status dot
     Row {
         anchors.right: parent.right
         anchors.rightMargin: Theme.px(48)
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Theme.px(10)
+        spacing: Theme.px(14)
 
         Rectangle {
-            width: Theme.px(10)
-            height: Theme.px(10)
-            radius: Theme.px(5)
+            visible: Qt.platform.os !== "android" && !LosslessScaling.useBorderlessWindow
             anchors.verticalCenter: parent.verticalCenter
-            color: root.wsConnected ? Theme.accentSuccess : Theme.accentWarning
+            width: winModeTxt.implicitWidth + Theme.px(26)
+            height: Theme.px(42)
+            radius: Theme.px(21)
+            color: winModeArea.containsMouse ? "#33ffffff" : "#18ffffff"
+            border.color: winModeArea.containsMouse ? Theme.accentSecondary : "#33ffffff"
+            border.width: 1
+
+            Text {
+                id: winModeTxt
+                anchors.centerIn: parent
+                text: AppConfig.windowMode === "windowed" ? "⛶ Fullscreen" : "🗗 Windowed"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(16)
+                font.weight: Font.Medium
+            }
+
+            MouseArea {
+                id: winModeArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.toggleWindowMode()
+            }
         }
-        Text {
-            text: root.wsConnected ? "Live" : "Offline"
-            color: Theme.textMuted
-            font.pixelSize: Theme.px(16)
+
+        Rectangle {
+            visible: Qt.platform.os !== "android"
             anchors.verticalCenter: parent.verticalCenter
+            width: closeTxt.implicitWidth + Theme.px(26)
+            height: Theme.px(42)
+            radius: Theme.px(21)
+            color: closeArea.containsMouse ? Theme.accentDanger : "#18ffffff"
+            border.color: closeArea.containsMouse ? Theme.accentFocusBorder : "#44f87171"
+            border.width: 1
+
+            Text {
+                id: closeTxt
+                anchors.centerIn: parent
+                text: "✕ Close"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(16)
+                font.bold: true
+            }
+
+            MouseArea {
+                id: closeArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.closeAppRequested()
+            }
+        }
+
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.px(10)
+
+            Rectangle {
+                width: Theme.px(10)
+                height: Theme.px(10)
+                radius: Theme.px(5)
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.wsConnected ? Theme.accentSuccess : Theme.accentWarning
+            }
+            Text {
+                text: root.wsConnected ? "Live" : "Offline"
+                color: Theme.textMuted
+                font.pixelSize: Theme.px(16)
+                anchors.verticalCenter: parent.verticalCenter
+            }
         }
     }
 }

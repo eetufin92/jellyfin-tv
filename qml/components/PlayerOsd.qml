@@ -8,6 +8,7 @@ FocusScope {
     property string activeDrawer: "" // "", "audio", "sub", "chapters", "preset", "version"
 
     signal requestCloseOsd()
+    signal requestLockScreen()
     signal requestStopPlayer()
 
     visible: osdOpen || activeDrawer !== ""
@@ -100,6 +101,14 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         color: "#55000000"
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                if (root.activeDrawer !== "") root.closeDrawer()
+                else root.requestCloseOsd()
+            }
+        }
     }
 
     Rectangle {
@@ -115,19 +124,181 @@ FocusScope {
         Column {
             anchors.left: parent.left
             anchors.top: parent.top
+            anchors.right: Playback.touchGesturesSupported ? mobileTopBar.left : parent.right
             anchors.margins: Theme.px(48)
             spacing: Theme.px(6)
 
             Text {
+                width: parent.width
                 text: Playback.title
                 color: Theme.textPrimary
                 font.pixelSize: Theme.px(34)
                 font.bold: true
+                elide: Text.ElideRight
             }
             Text {
+                width: parent.width
                 text: Playback.subtitle + (DisplayMode.currentMode ? ("   •   " + DisplayMode.currentMode) : "")
                 color: Theme.textSecondary
                 font.pixelSize: Theme.px(20)
+                elide: Text.ElideRight
+            }
+        }
+
+        // Mobile-only gesture hint strip + Screen Lock button (hidden on Desktop and Android TV)
+        Row {
+            id: mobileTopBar
+            visible: Playback.touchGesturesSupported
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: Theme.px(48)
+            spacing: Theme.px(14)
+
+            Rectangle {
+                visible: AppConfig.touchGesturesEnabled
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(gestureHintTxt.implicitWidth + Theme.px(24), root.width * 0.44)
+                height: Theme.px(38)
+                radius: Theme.px(19)
+                color: "#66121722"
+                border.color: "#33ffffff"
+                border.width: 1
+
+                Text {
+                    id: gestureHintTxt
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Theme.px(12)
+                    anchors.rightMargin: Theme.px(12)
+                    text: "↕ Bright/Vol  •  ↔ Seek  •  2x Tap  •  Hold 2x  •  Pinch"
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.px(14)
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: lockPillTxt.implicitWidth + Theme.px(28)
+                height: Theme.px(42)
+                radius: Theme.px(21)
+                color: "#aa182032"
+                border.color: Theme.accentSecondary
+                border.width: 1
+
+                Text {
+                    id: lockPillTxt
+                    anchors.centerIn: parent
+                    text: "🔒 Lock"
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.px(16)
+                    font.bold: true
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.requestLockScreen()
+                }
+            }
+        }
+    }
+
+    // Mobile-only centered transport overlay (Skip Back / Play-Pause / Skip Forward)
+    Row {
+        id: mobileCenterControls
+        visible: Playback.touchGesturesSupported && root.osdOpen && root.activeDrawer === ""
+        anchors.centerIn: parent
+        spacing: Theme.px(54)
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(78)
+            height: Theme.px(78)
+            radius: Theme.px(39)
+            color: backCenterArea.pressed ? "#cc222a3f" : "#bb101522"
+            border.color: "#55ffffff"
+            border.width: 2
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Theme.px(2)
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "⏪"
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.px(24)
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "-" + AppConfig.seekStepSec + "s"
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.px(13)
+                    font.bold: true
+                }
+            }
+            MouseArea {
+                id: backCenterArea
+                anchors.fill: parent
+                onClicked: if (playerItem) playerItem.seekRelative(-AppConfig.seekStepSec)
+            }
+        }
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(110)
+            height: Theme.px(110)
+            radius: Theme.px(55)
+            color: playCenterArea.pressed ? Theme.accentPrimary : "#cc121724"
+            border.color: Theme.accentPrimary
+            border.width: Theme.px(3)
+
+            Text {
+                anchors.centerIn: parent
+                anchors.horizontalCenterOffset: (playerItem && playerItem.paused) ? Theme.px(4) : 0
+                text: (playerItem && playerItem.paused) ? "▶" : "⏸"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.px(44)
+                font.bold: true
+            }
+            MouseArea {
+                id: playCenterArea
+                anchors.fill: parent
+                onClicked: if (playerItem) playerItem.togglePause()
+            }
+        }
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(78)
+            height: Theme.px(78)
+            radius: Theme.px(39)
+            color: fwdCenterArea.pressed ? "#cc222a3f" : "#bb101522"
+            border.color: "#55ffffff"
+            border.width: 2
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Theme.px(2)
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "⏩"
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.px(24)
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "+" + AppConfig.seekStepSec + "s"
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.px(13)
+                    font.bold: true
+                }
+            }
+            MouseArea {
+                id: fwdCenterArea
+                anchors.fill: parent
+                onClicked: if (playerItem) playerItem.seekRelative(AppConfig.seekStepSec)
             }
         }
     }
@@ -142,6 +313,12 @@ FocusScope {
             GradientStop { position: 0.0; color: "#00090b10" }
             GradientStop { position: 0.35; color: "#cc090b10" }
             GradientStop { position: 1.0; color: "#f5090b10" }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
         }
 
         Column {
@@ -239,11 +416,14 @@ FocusScope {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: function(mouse) {
+                        function seekAtX(xPos) {
                             if (playerItem && playerItem.duration > 0) {
-                                playerItem.seekAbsolute((mouse.x / width) * playerItem.duration)
+                                var clamped = Math.max(0.0, Math.min(1.0, xPos / Math.max(width, 1)))
+                                playerItem.seekAbsolute(clamped * playerItem.duration)
                             }
                         }
+                        onPressed: function(mouse) { seekAtX(mouse.x) }
+                        onPositionChanged: function(mouse) { if (pressed) seekAtX(mouse.x) }
                     }
                 }
             }
