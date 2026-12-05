@@ -143,6 +143,9 @@ jobs:
           SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | sudo "$SDKM" --licenses >/dev/null || true
           sudo "$SDKM" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          # Remove newer preinstalled SDK platforms (e.g. android-35/36) incompatible with Qt 6.7's AGP 7.4.1 / aapt2
+          sudo rm -rf "${ANDROID_HOME}/platforms/android-35"* "${ANDROID_HOME}/platforms/android-36"* "${ANDROID_HOME}/platforms/android-37"*
+          ls -la "${ANDROID_HOME}/platforms"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/26.3.11579264" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "$GITHUB_ENV"
 

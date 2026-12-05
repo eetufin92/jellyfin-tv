@@ -38,6 +38,8 @@ for sub in build-tools cmdline-tools emulator extras licenses ndk platform-tools
     ln -sfn "$ANDROID_HOME/$sub" "$SDK_VIEW/$sub"
   fi
 done
+rm -rf "$SDK_VIEW/platforms"
+mkdir -p "$SDK_VIEW/platforms"
 if [[ -d "$ANDROID_HOME/platforms/android-34" ]]; then
   ln -sfn "$ANDROID_HOME/platforms/android-34" "$SDK_VIEW/platforms/android-34"
 else
@@ -45,6 +47,13 @@ else
 fi
 export ANDROID_HOME="$SDK_VIEW"
 export ANDROID_SDK_ROOT="$SDK_VIEW"
+NDK_BASENAME="$(basename "$ANDROID_NDK_ROOT")"
+if [[ -e "$SDK_VIEW/ndk/$NDK_BASENAME" ]]; then
+  export ANDROID_NDK_ROOT="$SDK_VIEW/ndk/$NDK_BASENAME"
+  export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
+  export ANDROID_NDK="$ANDROID_NDK_ROOT"
+fi
+echo "==> Isolated ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT platforms=$(ls "$SDK_VIEW/platforms")"
 
 # 1. Fetch prebuilt arm64-v8a libmpv.so + official libmpv headers
 if [[ ! -f "$LIBMPV_DIR/lib/arm64-v8a/libmpv.so" ]]; then
@@ -98,11 +107,17 @@ rm -rf "$ROOT_DIR/build-android"
 "$QT_CMAKE" -S "$ROOT_DIR" -B "$ROOT_DIR/build-android" -G Ninja \
   "${HOST_ARGS[@]}" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+  -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+  -DANDROID_PLATFORM=android-34 \
   -DLIBMPV_ROOT="$LIBMPV_DIR" \
   -DMPVQT_SRC_DIR="$MPVQT_SRC" \
   -DMPVQT_GEN_DIR="$MPVQT_GEN" \
   -DANDROID_ABI=arm64-v8a \
   -DQT_ANDROID_ABIS=arm64-v8a
+
+echo "==> Deployment settings:"
+cat "$ROOT_DIR/build-android/android-jellyfin-tv-deployment-settings.json" || true
 
 cmake --build "$ROOT_DIR/build-android" --target apk --parallel
 
