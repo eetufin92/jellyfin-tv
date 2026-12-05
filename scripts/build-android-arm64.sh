@@ -15,6 +15,11 @@ if [[ ! -x "$QT_CMAKE" ]]; then
   exit 1
 fi
 
+HOST_ARGS=()
+if [[ -n "${QT_HOST_PATH:-}" ]]; then
+  HOST_ARGS+=(-DQT_HOST_PATH="$QT_HOST_PATH")
+fi
+
 WORK_DIR="$ROOT_DIR/deps-android"
 LIBMPV_DIR="$WORK_DIR/libmpv"
 DEPS_PREFIX="$WORK_DIR/prefix"
@@ -50,9 +55,11 @@ if [[ ! -f "$DEPS_PREFIX/lib/cmake/MpvQt/MpvQtConfig.cmake" ]]; then
   git clone --depth 1 --branch v1.2.0 https://invent.kde.org/libraries/mpvqt.git "$WORK_DIR/mpvqt-src" \
     || git clone --depth 1 https://invent.kde.org/libraries/mpvqt.git "$WORK_DIR/mpvqt-src"
   "$QT_CMAKE" -S "$WORK_DIR/mpvqt-src" -B "$WORK_DIR/mpvqt-build" -G Ninja \
+    "${HOST_ARGS[@]}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX" \
-    -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+    -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
+    -DCMAKE_FIND_ROOT_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
     -DECM_DIR="$DEPS_PREFIX/share/ECM/cmake" \
     -DBUILD_SHARED_LIBS=ON \
     -DLibmpv_INCLUDE_DIR="$LIBMPV_DIR/include" \
@@ -71,8 +78,10 @@ cp -f "$ROOT_DIR/shaders/"*.glsl "$ROOT_DIR/android/assets/shaders/"
 # 4. Configure and build APK
 rm -rf "$ROOT_DIR/build-android"
 "$QT_CMAKE" -S "$ROOT_DIR" -B "$ROOT_DIR/build-android" -G Ninja \
+  "${HOST_ARGS[@]}" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+  -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
+  -DCMAKE_FIND_ROOT_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
   -DMpvQt_DIR="$DEPS_PREFIX/lib/cmake/MpvQt" \
   -DLIBMPV_ROOT="$LIBMPV_DIR" \
   -DANDROID_ABI=arm64-v8a \
