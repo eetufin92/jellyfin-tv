@@ -59,6 +59,14 @@ meson test -C build --print-errorlogs
 sudo ninja -C build install
 ```
 
+### Steam Deck Updater (Arch / CachyOS Kiosk or SteamOS)
+```bash
+./scripts/update-steamdeck.sh
+# Or directly without cloning:
+bash <(curl -fsSL https://raw.githubusercontent.com/eetufin92/jellyfin-tv/main/scripts/update-steamdeck.sh)
+```
+Downloads and verifies the latest Linux release (or builds from `main` with `--from-source`), installs into `/usr/local` (or `~/.local` on read-only SteamOS), checks shared libraries, and restarts `kiosk-jellyfin.service` if active.
+
 ### Windows (Portable via MSYS2 UCRT64 or CLANGARM64)
 ```bash
 ./scripts/build-windows-portable.sh
