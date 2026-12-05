@@ -29,7 +29,22 @@ WORK_DIR="$ROOT_DIR/deps-android"
 LIBMPV_DIR="$WORK_DIR/libmpv"
 MPVQT_SRC="$WORK_DIR/mpvqt-src"
 MPVQT_GEN="$WORK_DIR/mpvqt-gen"
-mkdir -p "$LIBMPV_DIR/include/mpv" "$LIBMPV_DIR/lib/arm64-v8a" "$MPVQT_GEN/MpvQt"
+SDK_VIEW="$WORK_DIR/android-sdk"
+mkdir -p "$LIBMPV_DIR/include/mpv" "$LIBMPV_DIR/lib/arm64-v8a" "$MPVQT_GEN/MpvQt" "$SDK_VIEW/platforms"
+
+# Provide an isolated SDK view exposing android-34 only so Qt 6.7's AGP 7.4.1 doesn't pick android-36
+for sub in build-tools cmdline-tools emulator extras licenses ndk platform-tools tools; do
+  if [[ -e "$ANDROID_HOME/$sub" ]]; then
+    ln -sfn "$ANDROID_HOME/$sub" "$SDK_VIEW/$sub"
+  fi
+done
+if [[ -d "$ANDROID_HOME/platforms/android-34" ]]; then
+  ln -sfn "$ANDROID_HOME/platforms/android-34" "$SDK_VIEW/platforms/android-34"
+else
+  ln -sfn "$(ls -d "$ANDROID_HOME"/platforms/android-3[0-4]* | sort -r | head -n 1)" "$SDK_VIEW/platforms/"
+fi
+export ANDROID_HOME="$SDK_VIEW"
+export ANDROID_SDK_ROOT="$SDK_VIEW"
 
 # 1. Fetch prebuilt arm64-v8a libmpv.so + official libmpv headers
 if [[ ! -f "$LIBMPV_DIR/lib/arm64-v8a/libmpv.so" ]]; then
