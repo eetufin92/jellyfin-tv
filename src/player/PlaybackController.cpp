@@ -7,16 +7,109 @@
 
 #include <QDir>
 #include <QFile>
+#include <QInputDevice>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
 #include <QUuid>
+#include <QtMath>
 
 #ifdef Q_OS_ANDROID
 #include <QCoreApplication>
 #include <QJniObject>
 #endif
+
+namespace {
+
+bool detectTouchMobileDevice()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) {
+        return false;
+    }
+
+    bool hasTouch = false;
+    QJniObject pm = context.callObjectMethod(
+        "getPackageManager",
+        "()Landroid/content/pm/PackageManager;");
+    if (pm.isValid()) {
+        QJniObject feature = QJniObject::fromString(QStringLiteral("android.hardware.touchscreen"));
+        hasTouch = pm.callMethod<jboolean>(
+            "hasSystemFeature",
+            "(Ljava/lang/String;)Z",
+            feature.object<jstring>());
+    }
+    if (!hasTouch) {
+        const auto devices = QInputDevice::devices();
+        for (const QInputDevice *dev : devices) {
+            if (dev && dev->type() == QInputDevice::DeviceType::TouchScreen) {
+                hasTouch = true;
+                break;
+            }
+        }
+    }
+
+    bool isTv = false;
+    QJniObject uiServiceName = QJniObject::fromString(QStringLiteral("uimode"));
+    QJniObject uiModeMgr = context.callObjectMethod(
+        "getSystemService",
+        "(Ljava/lang/String;)Ljava/lang/Object;",
+        uiServiceName.object<jstring>());
+    if (uiModeMgr.isValid()) {
+        constexpr jint kUiModeTelevision = 4; // Configuration.UI_MODE_TYPE_TELEVISION
+        const jint modeType = uiModeMgr.callMethod<jint>("getCurrentModeType", "()I");
+        isTv = (modeType == kUiModeTelevision);
+    }
+    return hasTouch && !isTv;
+#else
+    return false;
+#endif
+}
+
+#ifdef Q_OS_ANDROID
+void applyAndroidWindowBrightness(jfloat value)
+{
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([value]() {
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) return;
+        QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+        if (!window.isValid()) return;
+        QJniObject attrs = window.callObjectMethod(
+            "getAttributes",
+            "()Landroid/view/WindowManager$LayoutParams;");
+        if (!attrs.isValid()) return;
+        attrs.setField<jfloat>("screenBrightness", value);
+        window.callMethod<void>(
+            "setAttributes",
+            "(Landroid/view/WindowManager$LayoutParams;)V",
+            attrs.object());
+    });
+}
+
+QJniObject androidAudioManager(jint &maxVolumeOut)
+{
+    maxVolumeOut = 0;
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) {
+        return {};
+    }
+    QJniObject serviceName = QJniObject::fromString(QStringLiteral("audio"));
+    QJniObject audioMgr = context.callObjectMethod(
+        "getSystemService",
+        "(Ljava/lang/String;)Ljava/lang/Object;",
+        serviceName.object<jstring>());
+    if (!audioMgr.isValid()) {
+        return {};
+    }
+    constexpr jint kStreamMusic = 3;
+    maxVolumeOut = audioMgr.callMethod<jint>("getStreamMaxVolume", "(I)I", kStreamMusic);
+    return audioMgr;
+}
+#endif
+
+} // namespace
 
 PlaybackController::PlaybackController(AppConfig *config,
                                        JellyfinClient *client,
@@ -26,6 +119,7 @@ PlaybackController::PlaybackController(AppConfig *config,
     , m_config(config)
     , m_client(client)
     , m_presets(presets)
+    , m_touchGesturesSupported(detectTouchMobileDevice())
 {
     m_progressTimer.setInterval(10000);
     connect(&m_progressTimer, &QTimer::timeout, this, [this]() {
@@ -373,6 +467,93 @@ void PlaybackController::setKeepScreenOn(bool on)
     });
 #else
     Q_UNUSED(on)
+#endif
+}
+
+double PlaybackController::getWindowBrightness() const
+{
+#ifdef Q_OS_ANDROID
+    if (m_windowBrightness >= 0.0) {
+        return m_windowBrightness;
+    }
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) {
+        return 0.5;
+    }
+    QJniObject resolver = context.callObjectMethod(
+        "getContentResolver",
+        "()Landroid/content/ContentResolver;");
+    if (!resolver.isValid()) {
+        return 0.5;
+    }
+    QJniObject key = QJniObject::fromString(QStringLiteral("screen_brightness"));
+    const jint sysVal = QJniObject::callStaticMethod<jint>(
+        "android/provider/Settings$System",
+        "getInt",
+        "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
+        resolver.object(),
+        key.object<jstring>(),
+        128);
+    return qBound(0.05, static_cast<double>(sysVal) / 255.0, 1.0);
+#else
+    return 1.0;
+#endif
+}
+
+void PlaybackController::setWindowBrightness(double level)
+{
+#ifdef Q_OS_ANDROID
+    const double clamped = qBound(0.01, level, 1.0);
+    m_windowBrightness = clamped;
+    applyAndroidWindowBrightness(static_cast<jfloat>(clamped));
+#else
+    Q_UNUSED(level)
+#endif
+}
+
+void PlaybackController::resetWindowBrightness()
+{
+#ifdef Q_OS_ANDROID
+    if (m_windowBrightness >= 0.0) {
+        m_windowBrightness = -1.0;
+        applyAndroidWindowBrightness(-1.0f);
+    }
+#endif
+}
+
+double PlaybackController::getMediaVolume() const
+{
+#ifdef Q_OS_ANDROID
+    jint maxVol = 0;
+    QJniObject audioMgr = androidAudioManager(maxVol);
+    if (!audioMgr.isValid() || maxVol <= 0) {
+        return 1.0;
+    }
+    constexpr jint kStreamMusic = 3;
+    const jint curVol = audioMgr.callMethod<jint>("getStreamVolume", "(I)I", kStreamMusic);
+    return qBound(0.0, static_cast<double>(curVol) / static_cast<double>(maxVol), 1.0);
+#else
+    return 1.0;
+#endif
+}
+
+void PlaybackController::setMediaVolume(double level)
+{
+#ifdef Q_OS_ANDROID
+    const double clamped = qBound(0.0, level, 1.0);
+    jint maxVol = 0;
+    QJniObject audioMgr = androidAudioManager(maxVol);
+    if (!audioMgr.isValid() || maxVol <= 0) {
+        return;
+    }
+    constexpr jint kStreamMusic = 3;
+    const int step = qBound(0, qRound(clamped * maxVol), static_cast<int>(maxVol));
+    if (step != m_lastSetVolumeStep) {
+        m_lastSetVolumeStep = step;
+        audioMgr.callMethod<void>("setStreamVolume", "(III)V", kStreamMusic, static_cast<jint>(step), 0);
+    }
+#else
+    Q_UNUSED(level)
 #endif
 }
 

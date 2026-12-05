@@ -26,6 +26,7 @@ class AppConfig : public QObject
     Q_PROPERTY(bool hideWatchedEpisodes READ hideWatchedEpisodes WRITE setHideWatchedEpisodes NOTIFY configChanged)
     Q_PROPERTY(QString losslessScalingMode READ losslessScalingMode WRITE setLosslessScalingMode NOTIFY configChanged)
     Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping WRITE setHdrToneMapping NOTIFY configChanged)
+    Q_PROPERTY(bool touchGesturesEnabled READ touchGesturesEnabled WRITE setTouchGesturesEnabled NOTIFY configChanged)
 
 public:
     explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
@@ -83,6 +84,9 @@ public:
     QString hdrToneMapping() const { return m_hdrToneMapping; }
     void setHdrToneMapping(const QString &mode);
 
+    bool touchGesturesEnabled() const { return m_touchGesturesEnabled; }
+    void setTouchGesturesEnabled(bool enabled);
+
     bool load();
     bool save() const;
 
@@ -115,4 +119,5 @@ private:
 #endif
     bool m_hideWatchedEpisodes = false;
     QString m_losslessScalingMode = QStringLiteral("off");
+    bool m_touchGesturesEnabled = true;
 };

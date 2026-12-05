@@ -123,6 +123,16 @@ FocusScope {
             }[AppConfig.hdrToneMapping] || "Auto"
         })
 
+        if (Playback.touchGesturesSupported) {
+            rows.push({
+                rowId: "touchgestures",
+                libId: "",
+                title: "Video Touch Gestures",
+                subtitle: "Swipe for brightness, volume & seek; double-tap to skip/pause; hold for 2x; pinch to fill",
+                value: AppConfig.touchGesturesEnabled ? "ON" : "OFF"
+            })
+        }
+
         if (LosslessScaling.installed) {
             rows.push({
                 rowId: "losslessscaling",
@@ -239,6 +249,8 @@ FocusScope {
             var tmOrder = ["auto", "bt.2446a", "bt.2446a-hq", "spline", "spline-hq", "clip"]
             var tmIdx = tmOrder.indexOf(AppConfig.hdrToneMapping)
             AppConfig.hdrToneMapping = tmOrder[(tmIdx + 1) % tmOrder.length]
+        } else if (row.rowId === "touchgestures") {
+            AppConfig.touchGesturesEnabled = !AppConfig.touchGesturesEnabled
         } else if (row.rowId === "losslessscaling") {
             var ls = AppConfig.losslessScalingMode
             AppConfig.losslessScalingMode = (ls === "off") ? "borderless" : (ls === "borderless" ? "auto" : "off")

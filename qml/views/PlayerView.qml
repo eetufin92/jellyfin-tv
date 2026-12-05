@@ -5,9 +5,13 @@ import "../components"
 FocusScope {
     id: root
     property bool osdOpen: false
+    property bool screenLocked: false
 
     Component.onCompleted: Playback.attachPlayer(mpvPlayer)
-    Component.onDestruction: Playback.setKeepScreenOn(false)
+    Component.onDestruction: {
+        Playback.setKeepScreenOn(false)
+        Playback.resetWindowBrightness()
+    }
 
     onActiveFocusChanged: {
         if (activeFocus) {
@@ -33,11 +37,14 @@ FocusScope {
         function onShowUpNextChanged() { updateFocusTarget() }
         function onPlayerOpened() {
             osdOpen = false
+            screenLocked = false
             Playback.setKeepScreenOn(true)
             updateFocusTarget()
         }
         function onPlayerClosed() {
+            screenLocked = false
             Playback.setKeepScreenOn(false)
+            Playback.resetWindowBrightness()
             DisplayMode.restoreDesktopMode()
             LosslessScaling.setPlaybackActive(false)
         }
@@ -79,8 +86,14 @@ FocusScope {
         }
         Keys.onRightPressed: mpvPlayer.seekRelative(AppConfig.seekStepSec)
         Keys.onSpacePressed: mpvPlayer.togglePause()
-        Keys.onBackPressed: Playback.stop()
-        Keys.onEscapePressed: Playback.stop()
+        Keys.onBackPressed: {
+            if (root.screenLocked) root.screenLocked = false
+            else Playback.stop()
+        }
+        Keys.onEscapePressed: {
+            if (root.screenLocked) root.screenLocked = false
+            else Playback.stop()
+        }
         Keys.onPressed: function(e) {
             if (e.key === Qt.Key_MediaTogglePlayPause || e.key === Qt.Key_MediaPlay || e.key === Qt.Key_MediaPause) {
                 mpvPlayer.togglePause()
@@ -93,9 +106,29 @@ FocusScope {
 
         MouseArea {
             anchors.fill: parent
+            enabled: !Playback.touchGesturesSupported || (!AppConfig.touchGesturesEnabled && !root.screenLocked)
             onClicked: {
                 root.osdOpen = !root.osdOpen
                 root.updateFocusTarget()
+            }
+        }
+
+        Loader {
+            id: mobileGesturesLoader
+            anchors.fill: parent
+            active: Playback.touchGesturesSupported
+            visible: active && !root.osdOpen && !Playback.waitingForDisplaySync
+            sourceComponent: MobilePlayerGestures {
+                anchors.fill: parent
+                enabled: root.screenLocked || (!root.osdOpen && !Playback.waitingForDisplaySync && AppConfig.touchGesturesEnabled)
+                playerItem: mpvPlayer
+                osdOpen: root.osdOpen
+                screenLocked: root.screenLocked
+                onToggleOsd: {
+                    root.osdOpen = !root.osdOpen
+                    root.updateFocusTarget()
+                }
+                onUnlockScreen: root.screenLocked = false
             }
         }
     }
@@ -113,8 +146,14 @@ FocusScope {
         Keys.onReturnPressed: Playback.skipActiveSegment()
         Keys.onEnterPressed: Playback.skipActiveSegment()
         Keys.onUpPressed: { root.osdOpen = true; osd.forceActiveFocus() }
-        Keys.onBackPressed: Playback.stop()
-        Keys.onEscapePressed: Playback.stop()
+        Keys.onBackPressed: {
+            if (root.screenLocked) root.screenLocked = false
+            else Playback.stop()
+        }
+        Keys.onEscapePressed: {
+            if (root.screenLocked) root.screenLocked = false
+            else Playback.stop()
+        }
 
         Rectangle {
             anchors.fill: parent
@@ -301,6 +340,11 @@ FocusScope {
         osdOpen: root.osdOpen
         onRequestCloseOsd: {
             root.osdOpen = false
+            root.updateFocusTarget()
+        }
+        onRequestLockScreen: {
+            root.osdOpen = false
+            root.screenLocked = true
             root.updateFocusTarget()
         }
         onRequestStopPlayer: Playback.stop()

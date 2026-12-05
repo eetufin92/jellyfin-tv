@@ -40,6 +40,7 @@ class PlaybackController : public QObject
     Q_PROPERTY(bool showUpNext READ showUpNext NOTIFY upNextChanged)
     Q_PROPERTY(int upNextCountdown READ upNextCountdown NOTIFY upNextChanged)
     Q_PROPERTY(bool waitingForDisplaySync READ waitingForDisplaySync NOTIFY displaySyncChanged)
+    Q_PROPERTY(bool touchGesturesSupported READ touchGesturesSupported CONSTANT)
 
 public:
     explicit PlaybackController(AppConfig *config,
@@ -72,6 +73,7 @@ public:
     bool showUpNext() const { return m_showUpNext; }
     int upNextCountdown() const { return m_upNextCountdown; }
     bool waitingForDisplaySync() const { return m_waitingForDisplaySync; }
+    bool touchGesturesSupported() const { return m_touchGesturesSupported; }
 
 public Q_SLOTS:
     void handleDisplayModeSwitched(const QString &newMode, int delayMs);
@@ -89,6 +91,11 @@ public Q_SLOTS:
     Q_INVOKABLE void jumpToChapter(int index);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void setKeepScreenOn(bool on);
+    Q_INVOKABLE double getWindowBrightness() const;
+    Q_INVOKABLE void setWindowBrightness(double level);
+    Q_INVOKABLE void resetWindowBrightness();
+    Q_INVOKABLE double getMediaVolume() const;
+    Q_INVOKABLE void setMediaVolume(double level);
 
 Q_SIGNALS:
     void stateChanged();
@@ -154,4 +161,7 @@ private:
     QTimer m_displaySyncTimer;
     bool m_waitingForDisplaySync = false;
     bool m_displayModeAvailable = false;
+    bool m_touchGesturesSupported = false;
+    double m_windowBrightness = -1.0;
+    int m_lastSetVolumeStep = -1;
 };

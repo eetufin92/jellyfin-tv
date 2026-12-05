@@ -187,6 +187,14 @@ void AppConfig::setHdrToneMapping(const QString &mode)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setTouchGesturesEnabled(bool enabled)
+{
+    if (m_touchGesturesEnabled == enabled) return;
+    m_touchGesturesEnabled = enabled;
+    save();
+    Q_EMIT configChanged();
+}
+
 bool AppConfig::load()
 {
     QFile file(m_configPath);
@@ -237,6 +245,7 @@ bool AppConfig::load()
         m_losslessScalingMode = QStringLiteral("off");
     }
     m_hdrToneMapping = obj.value(QStringLiteral("hdrToneMapping")).toString(defaultToneMap);
+    m_touchGesturesEnabled = obj.value(QStringLiteral("touchGesturesEnabled")).toBool(true);
     return true;
 }
 
@@ -264,6 +273,7 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("hideWatchedEpisodes"), m_hideWatchedEpisodes);
     obj.insert(QStringLiteral("losslessScalingMode"), m_losslessScalingMode);
     obj.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
+    obj.insert(QStringLiteral("touchGesturesEnabled"), m_touchGesturesEnabled);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

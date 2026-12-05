@@ -20,6 +20,8 @@ class MpvPlayerItem : public MpvAbstractItem
     Q_PROPERTY(QVariantList audioTracks READ audioTracks NOTIFY tracksChanged)
     Q_PROPERTY(QVariantList subtitleTracks READ subtitleTracks NOTIFY tracksChanged)
     Q_PROPERTY(QString shaderProfile READ shaderProfile WRITE setShaderProfile NOTIFY shaderProfileChanged)
+    Q_PROPERTY(double playbackSpeed READ playbackSpeed WRITE setPlaybackSpeed NOTIFY playbackSpeedChanged)
+    Q_PROPERTY(double panscan READ panscan WRITE setPanscan NOTIFY panscanChanged)
 
 public:
     explicit MpvPlayerItem(QQuickItem *parent = nullptr);
@@ -36,6 +38,8 @@ public:
     QVariantList audioTracks() const { return m_audioTracks; }
     QVariantList subtitleTracks() const { return m_subtitleTracks; }
     QString shaderProfile() const { return m_shaderProfile; }
+    double playbackSpeed() const { return m_playbackSpeed; }
+    double panscan() const { return m_panscan; }
 
     Q_INVOKABLE void loadMedia(const QString &url,
                                double startSeconds,
@@ -58,6 +62,8 @@ public:
     Q_INVOKABLE void setShaderProfile(const QString &profile);
     Q_INVOKABLE void setDisplayResample(bool enabled);
     Q_INVOKABLE void setHdrToneMapping(const QString &mode);
+    Q_INVOKABLE void setPlaybackSpeed(double speed);
+    Q_INVOKABLE void setPanscan(double panscan);
 
 Q_SIGNALS:
     void positionChanged();
@@ -68,6 +74,8 @@ Q_SIGNALS:
     void tracksChanged();
     void subDelayChanged();
     void shaderProfileChanged();
+    void playbackSpeedChanged();
+    void panscanChanged();
     void playbackReady();
     void playbackFinished();
 
@@ -97,6 +105,8 @@ private:
     QString m_shaderProfile = QStringLiteral("off");
     bool m_displayResample = true;
     QString m_hdrToneMapping = QStringLiteral("auto");
+    double m_playbackSpeed = 1.0;
+    double m_panscan = 0.0;
 
     QString m_pendingUrl;
     double m_pendingStart = 0.0;
