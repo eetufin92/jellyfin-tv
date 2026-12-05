@@ -16,6 +16,7 @@ class AppConfig : public QObject
     Q_PROPERTY(bool autoSkipIntro READ autoSkipIntro WRITE setAutoSkipIntro NOTIFY configChanged)
     Q_PROPERTY(bool autoPlayNext READ autoPlayNext WRITE setAutoPlayNext NOTIFY configChanged)
     Q_PROPERTY(int nextUpCountdownSec READ nextUpCountdownSec WRITE setNextUpCountdownSec NOTIFY configChanged)
+    Q_PROPERTY(int maxAutoPlayEpisodes READ maxAutoPlayEpisodes WRITE setMaxAutoPlayEpisodes NOTIFY configChanged)
     Q_PROPERTY(int seekStepSec READ seekStepSec WRITE setSeekStepSec NOTIFY configChanged)
     Q_PROPERTY(QString displayModePolicy READ displayModePolicy WRITE setDisplayModePolicy NOTIFY configChanged)
     Q_PROPERTY(int modeSwitchDelayMs READ modeSwitchDelayMs WRITE setModeSwitchDelayMs NOTIFY configChanged)
@@ -54,6 +55,9 @@ public:
 
     int nextUpCountdownSec() const { return m_nextUpCountdownSec; }
     void setNextUpCountdownSec(int seconds);
+
+    int maxAutoPlayEpisodes() const { return m_maxAutoPlayEpisodes; }
+    void setMaxAutoPlayEpisodes(int count);
 
     int seekStepSec() const { return m_seekStepSec; }
     void setSeekStepSec(int seconds);
@@ -108,6 +112,7 @@ private:
     bool m_autoSkipIntro = true;
     bool m_autoPlayNext = true;
     int m_nextUpCountdownSec = 10;
+    int m_maxAutoPlayEpisodes = 3;
     int m_seekStepSec = 10;
 #ifdef Q_OS_WIN
     QString m_displayModePolicy = QStringLiteral("off");

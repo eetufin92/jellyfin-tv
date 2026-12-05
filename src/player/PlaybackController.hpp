@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QProcess>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -41,12 +42,16 @@ class PlaybackController : public QObject
     Q_PROPERTY(int upNextCountdown READ upNextCountdown NOTIFY upNextChanged)
     Q_PROPERTY(bool waitingForDisplaySync READ waitingForDisplaySync NOTIFY displaySyncChanged)
     Q_PROPERTY(bool touchGesturesSupported READ touchGesturesSupported CONSTANT)
+    Q_PROPERTY(QString sleepTimerMode READ sleepTimerMode NOTIFY sleepTimerChanged)
+    Q_PROPERTY(int sleepTimerRemainingSec READ sleepTimerRemainingSec NOTIFY sleepTimerChanged)
+    Q_PROPERTY(QString sleepTimerLabel READ sleepTimerLabel NOTIFY sleepTimerChanged)
 
 public:
     explicit PlaybackController(AppConfig *config,
                                 JellyfinClient *client,
                                 PresetManager *presets,
                                 QObject *parent = nullptr);
+    ~PlaybackController() override;
 
     Q_INVOKABLE void attachPlayer(MpvPlayerItem *player);
     void setDisplayModeAvailable(bool available) { m_displayModeAvailable = available; }
@@ -74,6 +79,9 @@ public:
     int upNextCountdown() const { return m_upNextCountdown; }
     bool waitingForDisplaySync() const { return m_waitingForDisplaySync; }
     bool touchGesturesSupported() const { return m_touchGesturesSupported; }
+    QString sleepTimerMode() const { return m_sleepTimerMode; }
+    int sleepTimerRemainingSec() const { return m_sleepTimerRemainingSec; }
+    QString sleepTimerLabel() const;
 
 public Q_SLOTS:
     void handleDisplayModeSwitched(const QString &newMode, int delayMs);
@@ -96,6 +104,10 @@ public Q_SLOTS:
     Q_INVOKABLE void resetWindowBrightness();
     Q_INVOKABLE double getMediaVolume() const;
     Q_INVOKABLE void setMediaVolume(double level);
+    Q_INVOKABLE void setSleepTimerMinutes(int minutes);
+    Q_INVOKABLE void setSleepAfterEpisode();
+    Q_INVOKABLE void clearSleepTimer();
+    Q_INVOKABLE void noteUserActivity();
 
 Q_SIGNALS:
     void stateChanged();
@@ -104,11 +116,17 @@ Q_SIGNALS:
     void nextEpisodeChanged();
     void upNextChanged();
     void displaySyncChanged();
+    void sleepTimerChanged();
     void playerOpened();
     void playerClosed();
     void toastMessage(const QString &message);
 
 private:
+    void playItemInternal(const QString &itemId,
+                          double resumeOverrideSeconds,
+                          const QString &mediaSourceId,
+                          bool automaticAdvance);
+    void applyKeepScreenOn(bool on);
     void startPlaybackSession(const QJsonObject &itemObj,
                               const QJsonObject &playbackInfo,
                               double startSeconds,
@@ -159,9 +177,17 @@ private:
     QTimer m_upNextTimer;
     QTimer m_undoToastTimer;
     QTimer m_displaySyncTimer;
+    QTimer m_sleepTimer;
     bool m_waitingForDisplaySync = false;
     bool m_displayModeAvailable = false;
     bool m_touchGesturesSupported = false;
+    bool m_keepScreenOn = false;
+    QString m_sleepTimerMode = QStringLiteral("off");
+    int m_sleepTimerRemainingSec = 0;
+    int m_consecutiveAutoPlays = 0;
     double m_windowBrightness = -1.0;
     int m_lastSetVolumeStep = -1;
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    QProcess *m_linuxInhibitProc = nullptr;
+#endif
 };

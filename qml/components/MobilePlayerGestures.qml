@@ -95,6 +95,7 @@ Item {
 
     function performSideSeek(zone) {
         if (!playerItem) return
+        Playback.noteUserActivity()
         var step = AppConfig.seekStepSec
         var delta = (zone === 0) ? -step : step
         playerItem.seekRelative(delta)
@@ -296,6 +297,7 @@ Item {
             }
             if (root.dragMode === "seek") {
                 if (root.playerItem && Math.abs(root.seekDeltaSec) >= 0.5) {
+                    Playback.noteUserActivity()
                     root.playerItem.seekAbsolute(root.seekTargetPos)
                 }
                 root.dragMode = ""
@@ -329,6 +331,7 @@ Item {
                 root.lastTapTimeMs = 0
                 if (zone === 1) {
                     if (root.playerItem) {
+                        Playback.noteUserActivity()
                         var wasPaused = root.playerItem.paused
                         root.playerItem.togglePause()
                         root.showCenterHud(wasPaused ? "▶ Playing" : "⏸ Paused")

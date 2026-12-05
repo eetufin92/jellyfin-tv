@@ -74,6 +74,13 @@ FocusScope {
                 value: AppConfig.autoPlayNext ? ("ON (" + AppConfig.nextUpCountdownSec + "s)") : "OFF"
             },
             {
+                rowId: "maxautoplay",
+                libId: "",
+                title: "Auto-Play Episode Limit (Sleep Guard)",
+                subtitle: "Stop unattended episode auto-play after N consecutive episodes without input",
+                value: AppConfig.maxAutoPlayEpisodes === 0 ? "Unlimited" : (AppConfig.maxAutoPlayEpisodes + " episodes")
+            },
+            {
                 rowId: "countdown",
                 libId: "",
                 title: "Up Next Countdown",
@@ -242,6 +249,10 @@ FocusScope {
             AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
         } else if (row.rowId === "autoplay") {
             AppConfig.autoPlayNext = !AppConfig.autoPlayNext
+        } else if (row.rowId === "maxautoplay") {
+            var mSteps = [2, 3, 5, 0]
+            var mIdx = mSteps.indexOf(AppConfig.maxAutoPlayEpisodes)
+            AppConfig.maxAutoPlayEpisodes = mSteps[(mIdx + 1) % mSteps.length]
         } else if (row.rowId === "countdown") {
             var c = AppConfig.nextUpCountdownSec
             AppConfig.nextUpCountdownSec = c === 5 ? 10 : (c === 10 ? 15 : 5)

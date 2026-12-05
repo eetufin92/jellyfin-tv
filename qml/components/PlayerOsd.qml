@@ -46,7 +46,8 @@ FocusScope {
             { id: "chapters", label: "Chapters (" + Playback.chapters.length + ")" },
             { id: "shader", label: "Shader: " + (playerItem ? playerItem.shaderProfile : "off") },
             { id: "preset", label: "Preset" },
-            { id: "autoskip", label: "Auto-Skip: " + (AppConfig.autoSkipIntro ? "ON" : "OFF") }
+            { id: "autoskip", label: "Auto-Skip: " + (AppConfig.autoSkipIntro ? "ON" : "OFF") },
+            { id: "sleep", label: Playback.sleepTimerMode === "off" ? "💤 Sleep: Off" : ("💤 " + Playback.sleepTimerLabel) }
         ]
         if (Playback.hasNextEpisode) {
             arr.push({ id: "next", label: "Next Ep" })
@@ -59,6 +60,7 @@ FocusScope {
     }
 
     function triggerAction(id) {
+        Playback.noteUserActivity()
         var keepIdx = actionIndex
         if (id === "playpause" && playerItem) {
             playerItem.togglePause()
@@ -79,6 +81,8 @@ FocusScope {
         } else if (id === "autoskip") {
             AppConfig.autoSkipIntro = !AppConfig.autoSkipIntro
             Qt.callLater(function() { if (root.osdOpen && root.activeDrawer === "") root.focusAction(keepIdx) })
+        } else if (id === "sleep") {
+            openDrawer("sleep")
         } else if (id === "next") {
             Playback.playNextEpisode()
         } else if (id === "version") {
@@ -241,7 +245,7 @@ FocusScope {
             MouseArea {
                 id: backCenterArea
                 anchors.fill: parent
-                onClicked: if (playerItem) playerItem.seekRelative(-AppConfig.seekStepSec)
+                onClicked: if (playerItem) { Playback.noteUserActivity(); playerItem.seekRelative(-AppConfig.seekStepSec) }
             }
         }
 
@@ -265,7 +269,7 @@ FocusScope {
             MouseArea {
                 id: playCenterArea
                 anchors.fill: parent
-                onClicked: if (playerItem) playerItem.togglePause()
+                onClicked: if (playerItem) { Playback.noteUserActivity(); playerItem.togglePause() }
             }
         }
 
@@ -298,7 +302,7 @@ FocusScope {
             MouseArea {
                 id: fwdCenterArea
                 anchors.fill: parent
-                onClicked: if (playerItem) playerItem.seekRelative(AppConfig.seekStepSec)
+                onClicked: if (playerItem) { Playback.noteUserActivity(); playerItem.seekRelative(AppConfig.seekStepSec) }
             }
         }
     }
@@ -532,6 +536,14 @@ FocusScope {
                     var ms = Playback.mediaSources[v]
                     list.push({ kind: "version", id: ms.id, label: ms.name || ms.container, active: ms.id === Playback.activeMediaSourceId })
                 }
+            } else if (root.activeDrawer === "sleep") {
+                list.push({ kind: "sleep", mode: "off", mins: 0, label: "Off", active: Playback.sleepTimerMode === "off" })
+                list.push({ kind: "sleep", mode: "episode", mins: 0, label: "After Current Episode", active: Playback.sleepTimerMode === "episode" })
+                var sleepOpts = [15, 30, 45, 60, 90, 120]
+                for (var si = 0; si < sleepOpts.length; ++si) {
+                    var m = sleepOpts[si]
+                    list.push({ kind: "sleep", mode: "timed", mins: m, label: m + " minutes", active: false })
+                }
             }
             return list
         }
@@ -548,6 +560,7 @@ FocusScope {
                     if (root.activeDrawer === "chapters") return "Chapters"
                     if (root.activeDrawer === "preset") return "Stream & Shader Presets"
                     if (root.activeDrawer === "version") return "Media Version"
+                    if (root.activeDrawer === "sleep") return "Sleep Timer"
                     return ""
                 }
                 color: Theme.textPrimary
@@ -592,6 +605,11 @@ FocusScope {
                             root.closeDrawer()
                         } else if (modelData.kind === "version") {
                             Playback.switchMediaSource(modelData.id)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "sleep") {
+                            if (modelData.mode === "off") Playback.clearSleepTimer()
+                            else if (modelData.mode === "episode") Playback.setSleepAfterEpisode()
+                            else Playback.setSleepTimerMinutes(modelData.mins)
                             root.closeDrawer()
                         }
                     }

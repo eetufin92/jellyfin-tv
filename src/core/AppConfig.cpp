@@ -90,6 +90,15 @@ void AppConfig::setNextUpCountdownSec(int seconds)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setMaxAutoPlayEpisodes(int count)
+{
+    const int clean = (count <= 0) ? 0 : qBound(1, count, 20);
+    if (m_maxAutoPlayEpisodes == clean) return;
+    m_maxAutoPlayEpisodes = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
 void AppConfig::setSeekStepSec(int seconds)
 {
     const int clamped = qBound(5, seconds, 60);
@@ -233,6 +242,8 @@ bool AppConfig::load()
     m_autoSkipIntro = obj.value(QStringLiteral("autoSkipIntro")).toBool(true);
     m_autoPlayNext = obj.value(QStringLiteral("autoPlayNext")).toBool(true);
     m_nextUpCountdownSec = qBound(3, obj.value(QStringLiteral("nextUpCountdownSec")).toInt(10), 30);
+    const int rawMaxAuto = obj.value(QStringLiteral("maxAutoPlayEpisodes")).toInt(3);
+    m_maxAutoPlayEpisodes = (rawMaxAuto <= 0) ? 0 : qBound(1, rawMaxAuto, 20);
     m_seekStepSec = qBound(5, obj.value(QStringLiteral("seekStepSec")).toInt(10), 60);
 #ifdef Q_OS_WIN
     const QString defaultDisplayPolicy = QStringLiteral("off");
@@ -282,6 +293,7 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("autoSkipIntro"), m_autoSkipIntro);
     obj.insert(QStringLiteral("autoPlayNext"), m_autoPlayNext);
     obj.insert(QStringLiteral("nextUpCountdownSec"), m_nextUpCountdownSec);
+    obj.insert(QStringLiteral("maxAutoPlayEpisodes"), m_maxAutoPlayEpisodes);
     obj.insert(QStringLiteral("seekStepSec"), m_seekStepSec);
     obj.insert(QStringLiteral("displayModePolicy"), m_displayModePolicy);
     obj.insert(QStringLiteral("modeSwitchDelayMs"), m_modeSwitchDelayMs);

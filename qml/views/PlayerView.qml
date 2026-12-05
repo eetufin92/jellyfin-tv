@@ -7,6 +7,18 @@ FocusScope {
     property bool osdOpen: false
     property bool screenLocked: false
     property bool cursorHidden: false
+    readonly property bool keepAwakeActive: visible && Playback.active && !mpvPlayer.paused && !Playback.waitingForDisplaySync
+
+    onKeepAwakeActiveChanged: Playback.setKeepScreenOn(keepAwakeActive)
+
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive) {
+                Playback.setKeepScreenOn(root.keepAwakeActive)
+            }
+        }
+    }
 
     function wakeCursor() {
         if (Qt.platform.os === "android") return
@@ -71,7 +83,7 @@ FocusScope {
         function onPlayerOpened() {
             osdOpen = false
             screenLocked = false
-            Playback.setKeepScreenOn(true)
+            Playback.setKeepScreenOn(root.keepAwakeActive)
             wakeCursor()
             updateFocusTarget()
         }
@@ -112,16 +124,17 @@ FocusScope {
         id: playerKeyCatcher
         anchors.fill: parent
 
-        Keys.onReturnPressed: { root.osdOpen = true; osd.forceActiveFocus() }
-        Keys.onEnterPressed: { root.osdOpen = true; osd.forceActiveFocus() }
-        Keys.onUpPressed: { root.osdOpen = true; osd.forceActiveFocus() }
-        Keys.onDownPressed: { root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onReturnPressed: { Playback.noteUserActivity(); root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onEnterPressed: { Playback.noteUserActivity(); root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onUpPressed: { Playback.noteUserActivity(); root.osdOpen = true; osd.forceActiveFocus() }
+        Keys.onDownPressed: { Playback.noteUserActivity(); root.osdOpen = true; osd.forceActiveFocus() }
         Keys.onLeftPressed: {
+            Playback.noteUserActivity()
             if (Playback.showUndoSkipToast) Playback.undoLastSkip()
             else mpvPlayer.seekRelative(-AppConfig.seekStepSec)
         }
-        Keys.onRightPressed: mpvPlayer.seekRelative(AppConfig.seekStepSec)
-        Keys.onSpacePressed: mpvPlayer.togglePause()
+        Keys.onRightPressed: { Playback.noteUserActivity(); mpvPlayer.seekRelative(AppConfig.seekStepSec) }
+        Keys.onSpacePressed: { Playback.noteUserActivity(); mpvPlayer.togglePause() }
         Keys.onBackPressed: {
             if (root.screenLocked) root.screenLocked = false
             else Playback.stop()
@@ -151,6 +164,7 @@ FocusScope {
                 cursorHideTimer.stop()
             }
             onClicked: {
+                Playback.noteUserActivity()
                 root.wakeCursor()
                 root.osdOpen = !root.osdOpen
                 root.updateFocusTarget()
@@ -169,10 +183,14 @@ FocusScope {
                 osdOpen: root.osdOpen
                 screenLocked: root.screenLocked
                 onToggleOsd: {
+                    Playback.noteUserActivity()
                     root.osdOpen = !root.osdOpen
                     root.updateFocusTarget()
                 }
-                onUnlockScreen: root.screenLocked = false
+                onUnlockScreen: {
+                    Playback.noteUserActivity()
+                    root.screenLocked = false
+                }
             }
         }
     }

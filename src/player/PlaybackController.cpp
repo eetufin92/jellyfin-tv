@@ -7,13 +7,22 @@
 
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QInputDevice>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QUuid>
 #include <QtMath>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #ifdef Q_OS_ANDROID
 #include <QCoreApplication>
@@ -139,9 +148,42 @@ PlaybackController::PlaybackController(AppConfig *config,
             Q_EMIT upNextChanged();
         } else {
             m_upNextTimer.stop();
-            if (m_config->autoPlayNext()) {
-                playNextEpisode();
+            if (m_sleepTimerMode == QStringLiteral("episode")) {
+                return;
             }
+            if (m_config->autoPlayNext()) {
+                const int limit = m_config->maxAutoPlayEpisodes();
+                if (limit > 0 && m_consecutiveAutoPlays >= limit) {
+                    m_showUpNext = false;
+                    Q_EMIT upNextChanged();
+                    Q_EMIT toastMessage(QStringLiteral("Auto-play paused after %1 consecutive episodes").arg(limit));
+                    stop();
+                    return;
+                }
+                const QString nextId = m_nextEpisode.value(QStringLiteral("id")).toString();
+                if (!nextId.isEmpty()) {
+                    ++m_consecutiveAutoPlays;
+                    m_showUpNext = false;
+                    Q_EMIT upNextChanged();
+                    playItemInternal(nextId, 0.0, QString(), true);
+                }
+            }
+        }
+    });
+
+    m_sleepTimer.setInterval(1000);
+    connect(&m_sleepTimer, &QTimer::timeout, this, [this]() {
+        if (m_sleepTimerMode != QStringLiteral("timed") || !m_active) {
+            m_sleepTimer.stop();
+            return;
+        }
+        if (m_sleepTimerRemainingSec > 1) {
+            --m_sleepTimerRemainingSec;
+            Q_EMIT sleepTimerChanged();
+        } else {
+            clearSleepTimer();
+            Q_EMIT toastMessage(QStringLiteral("Sleep timer ended — playback stopped"));
+            stop();
         }
     });
 
@@ -170,6 +212,19 @@ PlaybackController::PlaybackController(AppConfig *config,
             }
         });
     }
+
+    if (auto *guiApp = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(guiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive && m_keepScreenOn) {
+                applyKeepScreenOn(true);
+            }
+        });
+    }
+}
+
+PlaybackController::~PlaybackController()
+{
+    applyKeepScreenOn(false);
 }
 
 void PlaybackController::attachPlayer(MpvPlayerItem *player)
@@ -217,14 +272,32 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
     connect(m_player, &MpvPlayerItem::playbackFinished, this, [this]() {
         if (!m_active) return;
         reportStopped();
+        if (m_sleepTimerMode == QStringLiteral("episode")) {
+            clearSleepTimer();
+            Q_EMIT toastMessage(QStringLiteral("Sleep timer: stopped at end of episode"));
+            stop();
+            return;
+        }
         if (hasNextEpisode() && m_config->autoPlayNext()) {
+            const int limit = m_config->maxAutoPlayEpisodes();
+            if (limit > 0 && m_consecutiveAutoPlays >= limit) {
+                Q_EMIT toastMessage(QStringLiteral("Auto-play paused after %1 consecutive episodes").arg(limit));
+                stop();
+                return;
+            }
             if (!m_showUpNext && !m_upNextDismissed) {
                 m_showUpNext = true;
                 m_upNextCountdown = 5;
                 Q_EMIT upNextChanged();
                 m_upNextTimer.start();
             } else if (!m_upNextDismissed) {
-                playNextEpisode();
+                const QString nextId = m_nextEpisode.value(QStringLiteral("id")).toString();
+                if (!nextId.isEmpty()) {
+                    ++m_consecutiveAutoPlays;
+                    m_showUpNext = false;
+                    Q_EMIT upNextChanged();
+                    playItemInternal(nextId, 0.0, QString(), true);
+                }
             }
         } else if (!hasNextEpisode()) {
             stop();
@@ -234,7 +307,18 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
 
 void PlaybackController::playItem(const QString &itemId, double resumeOverrideSeconds, const QString &mediaSourceId)
 {
+    playItemInternal(itemId, resumeOverrideSeconds, mediaSourceId, false);
+}
+
+void PlaybackController::playItemInternal(const QString &itemId,
+                                          double resumeOverrideSeconds,
+                                          const QString &mediaSourceId,
+                                          bool automaticAdvance)
+{
     if (itemId.isEmpty()) return;
+    if (!automaticAdvance) {
+        m_consecutiveAutoPlays = 0;
+    }
     if (m_active) {
         reportStopped();
     }
@@ -453,6 +537,15 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
 
 void PlaybackController::setKeepScreenOn(bool on)
 {
+    if (m_keepScreenOn == on && on == false) {
+        return;
+    }
+    m_keepScreenOn = on;
+    applyKeepScreenOn(on);
+}
+
+void PlaybackController::applyKeepScreenOn(bool on)
+{
 #ifdef Q_OS_ANDROID
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([on]() {
         QJniObject activity = QNativeInterface::QAndroidApplication::context();
@@ -466,9 +559,109 @@ void PlaybackController::setKeepScreenOn(bool on)
             window.callMethod<void>("clearFlags", "(I)V", kKeepScreenOn);
         }
     });
+#elif defined(Q_OS_WIN)
+    if (on) {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    } else {
+        SetThreadExecutionState(ES_CONTINUOUS);
+    }
+#elif defined(Q_OS_LINUX)
+    if (on) {
+        if (m_linuxInhibitProc && m_linuxInhibitProc->state() != QProcess::NotRunning) {
+            return;
+        }
+        const QString inhibitBin = QStandardPaths::findExecutable(QStringLiteral("systemd-inhibit"));
+        if (!inhibitBin.isEmpty()) {
+            if (!m_linuxInhibitProc) {
+                m_linuxInhibitProc = new QProcess(this);
+            }
+            m_linuxInhibitProc->start(
+                inhibitBin,
+                {QStringLiteral("--what=idle:sleep"),
+                 QStringLiteral("--who=jellyfin-tv"),
+                 QStringLiteral("--why=Playing video"),
+                 QStringLiteral("--mode=block"),
+                 QStringLiteral("sh"),
+                 QStringLiteral("-c"),
+                 QStringLiteral("read _")});
+        }
+    } else if (m_linuxInhibitProc) {
+        if (m_linuxInhibitProc->state() != QProcess::NotRunning) {
+            m_linuxInhibitProc->closeWriteChannel();
+            if (!m_linuxInhibitProc->waitForFinished(300)) {
+                m_linuxInhibitProc->terminate();
+                if (!m_linuxInhibitProc->waitForFinished(300)) {
+                    m_linuxInhibitProc->kill();
+                }
+            }
+        }
+    }
 #else
     Q_UNUSED(on)
 #endif
+}
+
+QString PlaybackController::sleepTimerLabel() const
+{
+    if (m_sleepTimerMode == QStringLiteral("episode")) {
+        return QStringLiteral("End of Ep");
+    }
+    if (m_sleepTimerMode == QStringLiteral("timed") && m_sleepTimerRemainingSec > 0) {
+        const int h = m_sleepTimerRemainingSec / 3600;
+        const int m = (m_sleepTimerRemainingSec % 3600) / 60;
+        const int s = m_sleepTimerRemainingSec % 60;
+        if (h > 0) {
+            return QStringLiteral("%1:%2:%3")
+                .arg(h)
+                .arg(m, 2, 10, QLatin1Char('0'))
+                .arg(s, 2, 10, QLatin1Char('0'));
+        }
+        return QStringLiteral("%1:%2").arg(m).arg(s, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("Off");
+}
+
+void PlaybackController::setSleepTimerMinutes(int minutes)
+{
+    if (minutes <= 0) {
+        clearSleepTimer();
+        return;
+    }
+    m_sleepTimerMode = QStringLiteral("timed");
+    m_sleepTimerRemainingSec = minutes * 60;
+    m_sleepTimer.start();
+    Q_EMIT sleepTimerChanged();
+    Q_EMIT toastMessage(QStringLiteral("Sleep timer set for %1 min").arg(minutes));
+}
+
+void PlaybackController::setSleepAfterEpisode()
+{
+    m_sleepTimer.stop();
+    m_sleepTimerMode = QStringLiteral("episode");
+    m_sleepTimerRemainingSec = 0;
+    if (m_showUpNext) {
+        m_upNextTimer.stop();
+        m_showUpNext = false;
+        Q_EMIT upNextChanged();
+    }
+    Q_EMIT sleepTimerChanged();
+    Q_EMIT toastMessage(QStringLiteral("Sleep timer: stop after this episode"));
+}
+
+void PlaybackController::clearSleepTimer()
+{
+    const bool hadTimer = (m_sleepTimerMode != QStringLiteral("off") || m_sleepTimerRemainingSec != 0);
+    m_sleepTimer.stop();
+    m_sleepTimerMode = QStringLiteral("off");
+    m_sleepTimerRemainingSec = 0;
+    if (hadTimer) {
+        Q_EMIT sleepTimerChanged();
+    }
+}
+
+void PlaybackController::noteUserActivity()
+{
+    m_consecutiveAutoPlays = 0;
 }
 
 double PlaybackController::getWindowBrightness() const
@@ -670,7 +863,8 @@ void PlaybackController::evaluatePosition(double posSeconds)
             return;
         }
 
-        if (isOutro && hasNextEpisode() && !m_upNextDismissed && !m_showUpNext) {
+        if (isOutro && hasNextEpisode() && !m_upNextDismissed && !m_showUpNext
+            && m_sleepTimerMode != QStringLiteral("episode")) {
             m_showUpNext = true;
             m_upNextCountdown = m_config->nextUpCountdownSec();
             Q_EMIT upNextChanged();
@@ -691,7 +885,8 @@ void PlaybackController::evaluatePosition(double posSeconds)
     }
 
     // Fallback Up Next trigger during final 25s if no Outro segment existed
-    if (m_player && m_player->duration() > 120.0 && hasNextEpisode() && !m_upNextDismissed && !m_showUpNext) {
+    if (m_player && m_player->duration() > 120.0 && hasNextEpisode() && !m_upNextDismissed && !m_showUpNext
+        && m_sleepTimerMode != QStringLiteral("episode")) {
         const double remaining = m_player->duration() - posSeconds;
         if (remaining > 0.5 && remaining <= 25.0) {
             m_showUpNext = true;
@@ -763,7 +958,7 @@ void PlaybackController::playNextEpisode()
     m_upNextTimer.stop();
     m_showUpNext = false;
     Q_EMIT upNextChanged();
-    playItem(nextId, 0.0);
+    playItemInternal(nextId, 0.0, QString(), false);
 }
 
 void PlaybackController::dismissUpNext()
@@ -813,6 +1008,9 @@ void PlaybackController::stop()
     m_upNextTimer.stop();
     m_undoToastTimer.stop();
     m_displaySyncTimer.stop();
+    m_consecutiveAutoPlays = 0;
+    clearSleepTimer();
+    setKeepScreenOn(false);
     if (m_waitingForDisplaySync) {
         m_waitingForDisplaySync = false;
         Q_EMIT displaySyncChanged();
