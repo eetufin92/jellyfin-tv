@@ -9,9 +9,14 @@ cd "$ROOT_DIR"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 : "${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT}"
 
+echo "==> QT_ROOT_DIR=$QT_ROOT_DIR"
+echo "==> QT_HOST_PATH=${QT_HOST_PATH:-<unset>}"
+echo "==> ANDROID_HOME=$ANDROID_HOME ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
+
 QT_CMAKE="${QT_ROOT_DIR}/bin/qt-cmake"
 if [[ ! -x "$QT_CMAKE" ]]; then
   echo "ERROR: qt-cmake not found at $QT_CMAKE" >&2
+  ls -la "${QT_ROOT_DIR}/bin" || true
   exit 1
 fi
 
@@ -22,8 +27,9 @@ fi
 
 WORK_DIR="$ROOT_DIR/deps-android"
 LIBMPV_DIR="$WORK_DIR/libmpv"
-DEPS_PREFIX="$WORK_DIR/prefix"
-mkdir -p "$LIBMPV_DIR/include/mpv" "$LIBMPV_DIR/lib/arm64-v8a" "$DEPS_PREFIX"
+MPVQT_SRC="$WORK_DIR/mpvqt-src"
+MPVQT_GEN="$WORK_DIR/mpvqt-gen"
+mkdir -p "$LIBMPV_DIR/include/mpv" "$LIBMPV_DIR/lib/arm64-v8a" "$MPVQT_GEN/MpvQt"
 
 # 1. Fetch prebuilt arm64-v8a libmpv.so + official libmpv headers
 if [[ ! -f "$LIBMPV_DIR/lib/arm64-v8a/libmpv.so" ]]; then
@@ -36,6 +42,7 @@ fi
 
 if [[ ! -f "$LIBMPV_DIR/include/mpv/client.h" ]]; then
   echo "==> Fetching libmpv headers..."
+  rm -rf "$WORK_DIR/mpv-src"
   git clone --depth 1 --branch v0.40.0 https://github.com/mpv-player/mpv.git "$WORK_DIR/mpv-src" \
     || git clone --depth 1 https://github.com/mpv-player/mpv.git "$WORK_DIR/mpv-src"
   cp -f "$WORK_DIR/mpv-src/include/mpv/"*.h "$LIBMPV_DIR/include/mpv/" 2>/dev/null \
@@ -43,33 +50,29 @@ if [[ ! -f "$LIBMPV_DIR/include/mpv/client.h" ]]; then
   rm -rf "$WORK_DIR/mpv-src"
 fi
 
-# 2. Install KDE extra-cmake-modules + build MpvQt for Android arm64-v8a
-if [[ ! -f "$DEPS_PREFIX/lib/cmake/MpvQt/MpvQtConfig.cmake" ]]; then
-  echo "==> Installing KDE extra-cmake-modules..."
-  git clone --depth 1 https://invent.kde.org/frameworks/extra-cmake-modules.git "$WORK_DIR/ecm-src"
-  cmake -S "$WORK_DIR/ecm-src" -B "$WORK_DIR/ecm-build" -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX" -DBUILD_TESTING=OFF -DBUILD_HTML_DOCS=OFF -DBUILD_MAN_DOCS=OFF -DBUILD_QTHELP_DOCS=OFF
-  cmake --install "$WORK_DIR/ecm-build"
-  rm -rf "$WORK_DIR/ecm-src" "$WORK_DIR/ecm-build"
-
-  echo "==> Building MpvQt for Android arm64-v8a..."
-  git clone --depth 1 --branch v1.2.0 https://invent.kde.org/libraries/mpvqt.git "$WORK_DIR/mpvqt-src" \
-    || git clone --depth 1 https://invent.kde.org/libraries/mpvqt.git "$WORK_DIR/mpvqt-src"
-  "$QT_CMAKE" -S "$WORK_DIR/mpvqt-src" -B "$WORK_DIR/mpvqt-build" -G Ninja \
-    "${HOST_ARGS[@]}" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX" \
-    -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
-    -DCMAKE_FIND_ROOT_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
-    -DECM_DIR="$DEPS_PREFIX/share/ECM/cmake" \
-    -DBUILD_SHARED_LIBS=ON \
-    -DLibmpv_INCLUDE_DIR="$LIBMPV_DIR/include" \
-    -DLibmpv_INCLUDE_DIRS="$LIBMPV_DIR/include" \
-    -DLibmpv_LIBRARY="$LIBMPV_DIR/lib/arm64-v8a/libmpv.so" \
-    -DLibmpv_LIBRARIES="$LIBMPV_DIR/lib/arm64-v8a/libmpv.so"
-  cmake --build "$WORK_DIR/mpvqt-build" --parallel
-  cmake --install "$WORK_DIR/mpvqt-build"
-  rm -rf "$WORK_DIR/mpvqt-src" "$WORK_DIR/mpvqt-build"
+# 2. Fetch upstream KDE MpvQt source + generate standalone headers (compiled statically into APK)
+if [[ ! -f "$MPVQT_SRC/src/mpvabstractitem.cpp" ]]; then
+  echo "==> Fetching KDE MpvQt v1.2.1 source..."
+  rm -rf "$MPVQT_SRC"
+  git clone --depth 1 --branch v1.2.1 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC" \
+    || git clone --depth 1 https://invent.kde.org/libraries/mpvqt.git "$MPVQT_SRC"
 fi
+
+cat > "$MPVQT_GEN/mpvqt_export.h" <<'EOF'
+#pragma once
+#define MPVQT_EXPORT
+EOF
+cat > "$MPVQT_GEN/mpvqt_version.h" <<'EOF'
+#pragma once
+#define MPVQT_VERSION_STRING "1.2.1"
+#define MPVQT_VERSION 0x010201
+EOF
+cat > "$MPVQT_GEN/MpvQt/MpvAbstractItem" <<'EOF'
+#include "mpvabstractitem.h"
+EOF
+cat > "$MPVQT_GEN/MpvQt/MpvController" <<'EOF'
+#include "mpvcontroller.h"
+EOF
 
 # 3. Stage Anime4K shaders into Android assets directory
 mkdir -p "$ROOT_DIR/android/assets/shaders"
@@ -80,10 +83,9 @@ rm -rf "$ROOT_DIR/build-android"
 "$QT_CMAKE" -S "$ROOT_DIR" -B "$ROOT_DIR/build-android" -G Ninja \
   "${HOST_ARGS[@]}" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
-  -DCMAKE_FIND_ROOT_PATH="${QT_ROOT_DIR};${DEPS_PREFIX}" \
-  -DMpvQt_DIR="$DEPS_PREFIX/lib/cmake/MpvQt" \
   -DLIBMPV_ROOT="$LIBMPV_DIR" \
+  -DMPVQT_SRC_DIR="$MPVQT_SRC" \
+  -DMPVQT_GEN_DIR="$MPVQT_GEN" \
   -DANDROID_ABI=arm64-v8a \
   -DQT_ANDROID_ABIS=arm64-v8a
 

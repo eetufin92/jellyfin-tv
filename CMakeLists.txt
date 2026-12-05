@@ -35,7 +35,27 @@ if(ANDROID)
   )
 endif()
 
-find_package(MpvQt REQUIRED)
+set(MPVQT_SRC_DIR "" CACHE PATH "Optional path to MpvQt source directory")
+set(MPVQT_GEN_DIR "" CACHE PATH "Optional path to generated MpvQt headers")
+if(MPVQT_SRC_DIR AND MPVQT_GEN_DIR)
+  add_library(MpvQt STATIC
+    "${MPVQT_SRC_DIR}/src/mpvabstractitem.h"
+    "${MPVQT_SRC_DIR}/src/mpvabstractitem.cpp"
+    "${MPVQT_SRC_DIR}/src/mpvcontroller.h"
+    "${MPVQT_SRC_DIR}/src/mpvcontroller.cpp"
+    "${MPVQT_SRC_DIR}/src/mpvrenderer.h"
+    "${MPVQT_SRC_DIR}/src/mpvrenderer.cpp"
+  )
+  target_include_directories(MpvQt PUBLIC
+    "${MPVQT_SRC_DIR}/src"
+    "${MPVQT_GEN_DIR}"
+    "${MPVQT_GEN_DIR}/MpvQt"
+  )
+  target_link_libraries(MpvQt PUBLIC Qt6::Quick Libmpv::Libmpv)
+  add_library(MpvQt::MpvQt ALIAS MpvQt)
+else()
+  find_package(MpvQt REQUIRED)
+endif()
 
 set(APP_HEADERS
   src/core/AppConfig.hpp
@@ -89,16 +109,18 @@ target_link_libraries(jellyfin-tv PRIVATE
 )
 
 if(ANDROID)
-  get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION_RELEASE)
-  if(NOT _mpvqt_loc)
-    get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION_NOCONFIG)
-  endif()
-  if(NOT _mpvqt_loc)
-    get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION)
-  endif()
   set(_extra_libs "${LIBMPV_LIBRARY}")
-  if(_mpvqt_loc)
-    list(APPEND _extra_libs "${_mpvqt_loc}")
+  if(TARGET MpvQt::MpvQt)
+    get_target_property(_mpvqt_type MpvQt::MpvQt TYPE)
+    if(_mpvqt_type STREQUAL "SHARED_LIBRARY")
+      get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION_RELEASE)
+      if(NOT _mpvqt_loc)
+        get_target_property(_mpvqt_loc MpvQt::MpvQt IMPORTED_LOCATION)
+      endif()
+      if(_mpvqt_loc)
+        list(APPEND _extra_libs "${_mpvqt_loc}")
+      endif()
+    endif()
   endif()
 
   set_target_properties(jellyfin-tv PROPERTIES
