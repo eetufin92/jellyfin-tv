@@ -51,34 +51,31 @@ void main() {
 }
 )";
 
-// Pass 1: Pre-filtered 9-tap luminance + centered spatial gradients (prevents downscale aliasing)
+// Pass 1: Fast 5-tap pre-filtered luminance + centered gradients
 const char *kLumaFragSrc = R"(
 uniform sampler2D uTex;
 uniform vec2 uTexel;
 in vec2 vUv;
 out vec4 fragColor;
 
-float sampleBoxLuma(vec2 uv) {
-    vec2 stepUv = uTexel * 2.5;
-    vec3 acc = vec3(0.0);
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            acc += texture(uTex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
-        }
-    }
-    return dot(acc / 9.0, vec3(0.299, 0.587, 0.114));
+float lum(vec2 uv) {
+    return dot(texture(uTex, clamp(uv, 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
 }
 
 void main() {
-    float c = sampleBoxLuma(vUv);
-    vec2 gStep = uTexel * 4.0;
-    float gx = sampleBoxLuma(vUv + vec2(gStep.x, 0.0)) - sampleBoxLuma(vUv - vec2(gStep.x, 0.0));
-    float gy = sampleBoxLuma(vUv + vec2(0.0, gStep.y)) - sampleBoxLuma(vUv - vec2(0.0, gStep.y));
-    fragColor = vec4(c, clamp(gx * 0.5 + 0.5, 0.0, 1.0), clamp(gy * 0.5 + 0.5, 0.0, 1.0), 1.0);
+    float c = lum(vUv);
+    float l = lum(vUv - vec2(uTexel.x, 0.0));
+    float r = lum(vUv + vec2(uTexel.x, 0.0));
+    float d = lum(vUv - vec2(0.0, uTexel.y));
+    float u = lum(vUv + vec2(0.0, uTexel.y));
+    float avg = (c + l + r + d + u) * 0.2;
+    float gx = r - l;
+    float gy = u - d;
+    fragColor = vec4(avg, clamp(gx * 0.5 + 0.5, 0.0, 1.0), clamp(gy * 0.5 + 0.5, 0.0, 1.0), 1.0);
 }
 )";
 
-// Pass 2: Symmetric midpoint-centered 3x3 block matching (+/-5.75 flow texels, quarter-texel precision)
+// Pass 2: Fast symmetric diamond/hierarchical block matching (+/-5 flow texels, half-texel precision)
 const char *kFlowFragSrc = R"(
 uniform sampler2D uPrevLuma;
 uniform sampler2D uCurrLuma;
@@ -89,21 +86,24 @@ out vec4 fragColor;
 
 float patchCost(vec2 offsetTexels) {
     vec2 halfDu = 0.5 * offsetTexels * uFlowTexel;
-    float cost = 0.0;
-    float wSum = 0.0;
+    vec3 p0 = texture(uPrevLuma, clamp(vUv - halfDu, 0.0, 1.0)).rgb;
+    vec3 c0 = texture(uCurrLuma, clamp(vUv + halfDu, 0.0, 1.0)).rgb;
+    vec3 d0 = abs(p0 - c0);
+    float cost = (d0.r + 0.4 * (d0.g + d0.b)) * 1.4;
 
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            vec2 tap = vec2(float(x), float(y)) * uFlowTexel;
-            float w = (x == 0 && y == 0) ? 1.6 : ((x == 0 || y == 0) ? 1.0 : 0.7);
-            vec3 p = texture(uPrevLuma, clamp(vUv + tap - halfDu, 0.0, 1.0)).rgb;
-            vec3 c = texture(uCurrLuma, clamp(vUv + tap + halfDu, 0.0, 1.0)).rgb;
-            vec3 d = abs(p - c);
-            cost += (d.r + 0.4 * (d.g + d.b)) * w;
-            wSum += w;
-        }
+    vec2 taps[4] = vec2[4](
+        vec2(uFlowTexel.x, 0.0),
+        vec2(-uFlowTexel.x, 0.0),
+        vec2(0.0, uFlowTexel.y),
+        vec2(0.0, -uFlowTexel.y)
+    );
+    for (int i = 0; i < 4; ++i) {
+        vec3 p = texture(uPrevLuma, clamp(vUv + taps[i] - halfDu, 0.0, 1.0)).rgb;
+        vec3 c = texture(uCurrLuma, clamp(vUv + taps[i] + halfDu, 0.0, 1.0)).rgb;
+        vec3 d = abs(p - c);
+        cost += d.r + 0.4 * (d.g + d.b);
     }
-    return cost / wSum + 0.00045 * length(offsetTexels);
+    return cost / 5.4 + 0.0005 * length(offsetTexels);
 }
 
 void main() {
@@ -111,9 +111,9 @@ void main() {
     float bestCost = zeroCost;
     vec2 bestOff = vec2(0.0, 0.0);
 
-    // Coarse 5x5 grid with step 2 texels (covers [-4..+4] continuously with refinement)
-    for (int y = -4; y <= 4; y += 2) {
-        for (int x = -4; x <= 4; x += 2) {
+    // Stage 1: 3x3 at step 2 (+/-2) + 4 axial at step 4 (+/-4) -> full [-5..+5] coverage
+    for (int y = -2; y <= 2; y += 2) {
+        for (int x = -2; x <= 2; x += 2) {
             if (x == 0 && y == 0) continue;
             vec2 cand = vec2(float(x), float(y));
             float c = patchCost(cand);
@@ -123,8 +123,18 @@ void main() {
             }
         }
     }
+    vec2 outer[4] = vec2[4](
+        vec2(4.0, 0.0), vec2(-4.0, 0.0), vec2(0.0, 4.0), vec2(0.0, -4.0)
+    );
+    for (int i = 0; i < 4; ++i) {
+        float c = patchCost(outer[i]);
+        if (c < bestCost) {
+            bestCost = c;
+            bestOff = outer[i];
+        }
+    }
 
-    // Integer 1-texel refinement around coarse best
+    // Stage 2: 3x3 step-1 refinement
     vec2 base1 = bestOff;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -138,7 +148,7 @@ void main() {
         }
     }
 
-    // Sub-pixel 0.5-texel refinement
+    // Stage 3: Half-texel refinement
     vec2 base2 = bestOff;
     vec2 halfTaps[4] = vec2[4](
         vec2(0.5, 0.0), vec2(-0.5, 0.0), vec2(0.0, 0.5), vec2(0.0, -0.5)
@@ -152,21 +162,6 @@ void main() {
         }
     }
 
-    // Quarter-texel refinement
-    vec2 base3 = bestOff;
-    vec2 quarterTaps[4] = vec2[4](
-        vec2(0.25, 0.0), vec2(-0.25, 0.0), vec2(0.0, 0.25), vec2(0.0, -0.25)
-    );
-    for (int i = 0; i < 4; ++i) {
-        vec2 cand = base3 + quarterTaps[i];
-        float c = patchCost(cand);
-        if (c < bestCost) {
-            bestCost = c;
-            bestOff = cand;
-        }
-    }
-
-    // Reject random flat-sky/noise matches; preserve zero-motion subtitles cleanly
     if (!(bestCost + 0.004 < zeroCost && bestCost < zeroCost * 0.85)) {
         bestOff = vec2(0.0, 0.0);
         bestCost = zeroCost;
@@ -354,6 +349,7 @@ void AndroidFrameGenRenderer::destroyGlPipeline()
 {
     m_srcFbo[0].reset();
     m_srcFbo[1].reset();
+    m_midFbo.reset();
     m_lumaFbo[0].reset();
     m_lumaFbo[1].reset();
     m_flowFbo.reset();
@@ -368,9 +364,11 @@ void AndroidFrameGenRenderer::destroyGlPipeline()
     m_glReady = false;
     m_glInitAttempted = false;
     m_pipelineSize = QSize();
+    m_srcSize = QSize();
     m_hasCurr = false;
     m_hasPrev = false;
     m_pairValid = false;
+    m_midValid = false;
 }
 
 bool AndroidFrameGenRenderer::ensureGlPipeline(const QSize &targetSize, QOpenGLFunctions *gl)
@@ -386,8 +384,13 @@ bool AndroidFrameGenRenderer::ensureGlPipeline(const QSize &targetSize, QOpenGLF
     m_glInitAttempted = true;
     m_pipelineSize = targetSize;
 
-    const int fw = std::clamp(targetSize.width() / 6, 160, 288);
-    const int fh = std::clamp(targetSize.height() / 6, 90, 162);
+    m_srcSize = targetSize;
+    if (m_srcSize.width() > 1920 || m_srcSize.height() > 1080) {
+        m_srcSize = m_srcSize.scaled(1920, 1080, Qt::KeepAspectRatio);
+    }
+
+    const int fw = std::clamp(m_srcSize.width() / 10, 128, 176);
+    const int fh = std::clamp(m_srcSize.height() / 10, 72, 100);
     m_flowSize = QSize(fw, fh);
 
     QOpenGLContext *ctx = QOpenGLContext::currentContext();
@@ -395,8 +398,9 @@ bool AndroidFrameGenRenderer::ensureGlPipeline(const QSize &targetSize, QOpenGLF
                                       || ctx->hasExtension(QByteArrayLiteral("GL_EXT_color_buffer_float")));
     bool usedHalfFloat = hasHalfFloat;
 
-    m_srcFbo[0] = makeFbo(gl, targetSize, GL_RGBA8);
-    m_srcFbo[1] = makeFbo(gl, targetSize, GL_RGBA8);
+    m_srcFbo[0] = makeFbo(gl, m_srcSize, GL_RGBA8);
+    m_srcFbo[1] = makeFbo(gl, m_srcSize, GL_RGBA8);
+    m_midFbo = makeFbo(gl, m_srcSize, GL_RGBA8);
     m_lumaFbo[0] = makeFbo(gl, m_flowSize, GL_RGBA8);
     m_lumaFbo[1] = makeFbo(gl, m_flowSize, GL_RGBA8);
     m_flowFbo = makeFbo(gl, m_flowSize, hasHalfFloat ? GL_RGBA16F : GL_RGBA8);
@@ -408,9 +412,10 @@ bool AndroidFrameGenRenderer::ensureGlPipeline(const QSize &targetSize, QOpenGLF
         m_flowSmoothFbo = makeFbo(gl, m_flowSize, GL_RGBA8);
     }
 
-    if (!m_srcFbo[0]->isValid() || !m_srcFbo[1]->isValid() || !m_lumaFbo[0]->isValid() ||
-        !m_lumaFbo[1]->isValid() || !m_flowFbo->isValid() || !m_flowSmoothFbo->isValid()) {
-        m_glStatus = QStringLiteral("FAIL: FBO (%1x%2)").arg(targetSize.width()).arg(targetSize.height());
+    if (!m_srcFbo[0]->isValid() || !m_srcFbo[1]->isValid() || !m_midFbo->isValid() ||
+        !m_lumaFbo[0]->isValid() || !m_lumaFbo[1]->isValid() ||
+        !m_flowFbo->isValid() || !m_flowSmoothFbo->isValid()) {
+        m_glStatus = QStringLiteral("FAIL: FBO (%1x%2)").arg(m_srcSize.width()).arg(m_srcSize.height());
         destroyGlPipeline();
         m_glInitAttempted = true;
         m_pipelineSize = targetSize;
@@ -497,7 +502,7 @@ void AndroidFrameGenRenderer::runOpticalFlowPasses(QOpenGLFunctions *gl, const Q
     gl->glActiveTexture(GL_TEXTURE0);
     gl->glBindTexture(GL_TEXTURE_2D, m_srcFbo[m_currIdx]->texture());
     m_lumaProg->setUniformValue("uTex", 0);
-    m_lumaProg->setUniformValue("uTexel", QVector2D(1.0f / m_pipelineSize.width(), 1.0f / m_pipelineSize.height()));
+    m_lumaProg->setUniformValue("uTexel", QVector2D(0.45f / flowSize.width(), 0.45f / flowSize.height()));
     drawFullscreenQuad(gl);
     m_lumaProg->release();
 
@@ -506,7 +511,7 @@ void AndroidFrameGenRenderer::runOpticalFlowPasses(QOpenGLFunctions *gl, const Q
         return;
     }
 
-    // Pass 2: Coarse-to-fine block matching (prev -> curr)
+    // Pass 2: Coarse-to-fine symmetric block matching
     m_flowFbo->bind();
     m_flowProg->bind();
     gl->glActiveTexture(GL_TEXTURE0);
@@ -516,7 +521,7 @@ void AndroidFrameGenRenderer::runOpticalFlowPasses(QOpenGLFunctions *gl, const Q
     m_flowProg->setUniformValue("uPrevLuma", 0);
     m_flowProg->setUniformValue("uCurrLuma", 1);
     m_flowProg->setUniformValue("uFlowTexel", QVector2D(1.0f / flowSize.width(), 1.0f / flowSize.height()));
-    m_flowProg->setUniformValue("uMaxFlowUv", QVector2D(6.0f / flowSize.width(), 6.0f / flowSize.height()));
+    m_flowProg->setUniformValue("uMaxFlowUv", QVector2D(5.5f / flowSize.width(), 5.5f / flowSize.height()));
     drawFullscreenQuad(gl);
     m_flowProg->release();
 
@@ -564,7 +569,7 @@ void AndroidFrameGenRenderer::renderWarpedFrame(QOpenGLFunctions *gl, QOpenGLFra
     m_warpProg->setUniformValue("uPrevTex", 0);
     m_warpProg->setUniformValue("uCurrTex", 1);
     m_warpProg->setUniformValue("uFlowTex", 2);
-    m_warpProg->setUniformValue("uMaxFlowUv", QVector2D(6.0f / m_flowSize.width(), 6.0f / m_flowSize.height()));
+    m_warpProg->setUniformValue("uMaxFlowUv", QVector2D(5.5f / m_flowSize.width(), 5.5f / m_flowSize.height()));
     m_warpProg->setUniformValue("uAlpha", alpha);
     drawFullscreenQuad(gl);
     m_warpProg->release();
@@ -595,7 +600,7 @@ void AndroidFrameGenRenderer::blitTexture(QOpenGLFunctions *gl, QOpenGLFramebuff
     gl->glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void AndroidFrameGenRenderer::renderPassthrough(QOpenGLFramebufferObject *targetFbo)
+void AndroidFrameGenRenderer::renderPassthrough(QOpenGLFramebufferObject *targetFbo, bool nonBlocking)
 {
     mpv_opengl_fbo mpfbo{
         static_cast<int>(targetFbo->handle()),
@@ -604,11 +609,12 @@ void AndroidFrameGenRenderer::renderPassthrough(QOpenGLFramebufferObject *target
         0,
     };
     int flipY = 0;
-    int blockForTarget = 0;
+    int blockForTarget = nonBlocking ? 0 : 1;
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
         {MPV_RENDER_PARAM_FLIP_Y, &flipY},
-        {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &blockForTarget},
+        {nonBlocking ? MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME : MPV_RENDER_PARAM_INVALID,
+         nonBlocking ? &blockForTarget : nullptr},
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
     mpv_render_context_render(m_mpvGl, params);
@@ -697,11 +703,12 @@ void AndroidFrameGenRenderer::render()
     if (!useGpuFlow) {
         m_hasPrev = false;
         m_pairValid = false;
+        m_midValid = false;
         m_bypassReason.clear();
         if (m_item) {
             m_item->setFrameGenLoopActive(useTscale && !m_paused && m_mediaLoaded);
         }
-        renderPassthrough(targetFbo);
+        renderPassthrough(targetFbo, useTscale);
         if (useTscale) {
             mpv_render_context_report_swap(m_mpvGl);
         }
@@ -713,10 +720,11 @@ void AndroidFrameGenRenderer::render()
     if (!m_mediaLoaded || !gl || !ensureGlPipeline(targetFbo->size(), gl)) {
         m_hasPrev = false;
         m_pairValid = false;
+        m_midValid = false;
         m_bypassReason = !m_mediaLoaded ? QStringLiteral("loading")
                                         : (!gl ? QStringLiteral("no GL") : QStringLiteral("GL failed"));
         if (m_item) m_item->setFrameGenLoopActive(false);
-        renderPassthrough(targetFbo);
+        renderPassthrough(targetFbo, false);
         publishStats();
         QQuickOpenGLUtils::resetOpenGLState();
         return;
@@ -749,6 +757,7 @@ void AndroidFrameGenRenderer::render()
         };
         mpv_render_context_render(m_mpvGl, params);
         m_hasCurr = true;
+        m_midValid = false;
 
         if (isDistinctVideoFrame) {
             const double dtMs = m_frameTimer.isValid() ? (static_cast<double>(m_frameTimer.nsecsElapsed()) / 1e6) : 0.0;
@@ -766,11 +775,17 @@ void AndroidFrameGenRenderer::render()
             }
         }
 
-        runOpticalFlowPasses(gl, m_flowSize);
+        if (m_pairValid && m_hasPrev) {
+            runOpticalFlowPasses(gl, m_flowSize);
+            if (m_mode == QStringLiteral("gpu-2x")) {
+                renderWarpedFrame(gl, m_midFbo.get(), 0.5f);
+                m_midValid = true;
+            }
+        }
     }
 
     if (!m_hasCurr) {
-        renderPassthrough(targetFbo);
+        renderPassthrough(targetFbo, false);
         publishStats();
         QQuickOpenGLUtils::resetOpenGLState();
         return;
@@ -792,10 +807,10 @@ void AndroidFrameGenRenderer::render()
     const int prevIdx = 1 - m_currIdx;
 
     if (m_mode == QStringLiteral("gpu-2x")) {
-        if (elapsedMs < m_estIntervalMs * 0.48) {
+        if (elapsedMs < m_estIntervalMs * 0.48 || !m_midValid) {
             blitTexture(gl, targetFbo, m_srcFbo[prevIdx]->texture());
         } else {
-            renderWarpedFrame(gl, targetFbo, 0.5f);
+            blitTexture(gl, targetFbo, m_midFbo->texture());
             m_statWarpedFrames++;
         }
     } else {

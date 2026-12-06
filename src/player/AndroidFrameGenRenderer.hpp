@@ -38,7 +38,7 @@ public:
 private:
     bool ensureGlPipeline(const QSize &targetSize, QOpenGLFunctions *gl);
     void destroyGlPipeline();
-    void renderPassthrough(QOpenGLFramebufferObject *targetFbo);
+    void renderPassthrough(QOpenGLFramebufferObject *targetFbo, bool nonBlocking);
     void runOpticalFlowPasses(QOpenGLFunctions *gl, const QSize &flowSize);
     void renderWarpedFrame(QOpenGLFunctions *gl, QOpenGLFramebufferObject *targetFbo, float alpha);
     void blitTexture(QOpenGLFunctions *gl, QOpenGLFramebufferObject *targetFbo, GLuint texId);
@@ -67,9 +67,11 @@ private:
     bool m_glInitAttempted = false;
     bool m_glReady = false;
     QSize m_pipelineSize;
+    QSize m_srcSize;
     QSize m_flowSize;
 
     std::unique_ptr<QOpenGLFramebufferObject> m_srcFbo[2];
+    std::unique_ptr<QOpenGLFramebufferObject> m_midFbo;
     std::unique_ptr<QOpenGLFramebufferObject> m_lumaFbo[2];
     std::unique_ptr<QOpenGLFramebufferObject> m_flowFbo;
     std::unique_ptr<QOpenGLFramebufferObject> m_flowSmoothFbo;
@@ -88,6 +90,7 @@ private:
     bool m_hasCurr = false;
     bool m_hasPrev = false;
     bool m_pairValid = false;
+    bool m_midValid = false;
     QElapsedTimer m_frameTimer;
     QElapsedTimer m_mpvUpdateTimer;
     double m_estIntervalMs = 41.67;

@@ -293,7 +293,12 @@ bool AppConfig::load()
     m_windowMode = (obj.value(QStringLiteral("windowMode")).toString(QStringLiteral("fullscreen")) == QStringLiteral("windowed"))
                        ? QStringLiteral("windowed")
                        : QStringLiteral("fullscreen");
-    const QString fg = obj.value(QStringLiteral("frameGenMode")).toString(QStringLiteral("off"));
+#ifdef Q_OS_ANDROID
+    const QString defaultFrameGen = QStringLiteral("tscale-oversample");
+#else
+    const QString defaultFrameGen = QStringLiteral("off");
+#endif
+    const QString fg = obj.value(QStringLiteral("frameGenMode")).toString(defaultFrameGen);
     static const QStringList validFg{
         QStringLiteral("off"),
         QStringLiteral("tscale-oversample"),
@@ -302,7 +307,7 @@ bool AppConfig::load()
         QStringLiteral("gpu-2x"),
         QStringLiteral("gpu-smooth"),
     };
-    m_frameGenMode = validFg.contains(fg) ? fg : QStringLiteral("off");
+    m_frameGenMode = validFg.contains(fg) ? fg : defaultFrameGen;
     return true;
 }
 

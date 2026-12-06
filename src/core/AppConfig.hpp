@@ -130,13 +130,14 @@ private:
 #ifdef Q_OS_ANDROID
     double m_uiScaleMultiplier = 1.0;
     QString m_hdrToneMapping = QStringLiteral("bt.2446a-hq");
+    QString m_frameGenMode = QStringLiteral("tscale-oversample");
 #else
     double m_uiScaleMultiplier = 1.45;
     QString m_hdrToneMapping = QStringLiteral("auto");
+    QString m_frameGenMode = QStringLiteral("off");
 #endif
     bool m_hideWatchedEpisodes = false;
     QString m_losslessScalingMode = QStringLiteral("off");
     bool m_touchGesturesEnabled = true;
     QString m_windowMode = QStringLiteral("fullscreen");
-    QString m_frameGenMode = QStringLiteral("off");
 };
