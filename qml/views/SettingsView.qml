@@ -122,13 +122,30 @@ FocusScope {
             })
         }
 
-        rows.push({
-            rowId: "resample",
-            libId: "",
-            title: "mpv Display Resample Interpolation",
-            subtitle: "Smooths 23.976fps pans when not in 1:1 Cinema Match mode",
-            value: AppConfig.useDisplayResample ? "ON" : "OFF"
-        })
+        if (Qt.platform.os !== "android") {
+            rows.push({
+                rowId: "resample",
+                libId: "",
+                title: "mpv Display Resample Interpolation",
+                subtitle: "Smooths 23.976fps pans when not in 1:1 Cinema Match mode",
+                value: AppConfig.useDisplayResample ? "ON" : "OFF"
+            })
+        } else {
+            rows.push({
+                rowId: "framegen",
+                libId: "",
+                title: "Motion Smoothing / 2x Frame Gen",
+                subtitle: "Test mpv display-fps-override temporal blending vs GPU OpenGL optical-flow 2x",
+                value: {
+                    "off": "Off",
+                    "tscale-oversample": "mpv Cadence (Oversample)",
+                    "tscale-linear": "mpv Blend (Linear)",
+                    "tscale-catmull": "mpv Blend (Catmull-Rom)",
+                    "gpu-2x": "GPU Optical Flow (2x)",
+                    "gpu-smooth": "GPU Optical Flow (Display Hz)"
+                }[AppConfig.frameGenMode] || "Off"
+            })
+        }
 
         rows.push({
             rowId: "hdrtonemap",
@@ -274,6 +291,10 @@ FocusScope {
             AppConfig.modeSwitchDelayMs = next
         } else if (row.rowId === "resample") {
             AppConfig.useDisplayResample = !AppConfig.useDisplayResample
+        } else if (row.rowId === "framegen") {
+            var fgOrder = ["off", "tscale-oversample", "tscale-linear", "tscale-catmull", "gpu-2x", "gpu-smooth"]
+            var fgIdx = fgOrder.indexOf(AppConfig.frameGenMode)
+            AppConfig.frameGenMode = fgOrder[(fgIdx + 1) % fgOrder.length]
         } else if (row.rowId === "hdrtonemap") {
             var tmOrder = ["auto", "bt.2446a", "bt.2446a-hq", "spline", "spline-hq", "clip"]
             var tmIdx = tmOrder.indexOf(AppConfig.hdrToneMapping)

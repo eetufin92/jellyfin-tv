@@ -209,6 +209,7 @@ PlaybackController::PlaybackController(AppConfig *config,
         connect(m_config, &AppConfig::configChanged, this, [this]() {
             if (m_player) {
                 m_player->setHdrToneMapping(m_config->hdrToneMapping());
+                m_player->setFrameGenMode(m_config->frameGenMode());
             }
         });
     }
@@ -235,6 +236,7 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
 
     if (m_config) {
         m_player->setHdrToneMapping(m_config->hdrToneMapping());
+        m_player->setFrameGenMode(m_config->frameGenMode());
     }
 
     connect(m_player, &MpvPlayerItem::positionChanged, this, [this]() {
@@ -521,6 +523,7 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
             }
             m_player->setDisplayResample(useResample);
             m_player->setHdrToneMapping(m_config->hdrToneMapping());
+            m_player->setFrameGenMode(m_config->frameGenMode());
             m_player->loadMedia(streamUrl, startSeconds, resolved.mpvAid, resolved.mpvSid,
                                 finalPath, resolved.subtitleTitle, resolved.subtitleLang,
                                 resolved.shaderProfile, expectSyncDelay);
@@ -529,6 +532,7 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
     } else if (m_player) {
         m_player->setDisplayResample(useResample);
         m_player->setHdrToneMapping(m_config->hdrToneMapping());
+        m_player->setFrameGenMode(m_config->frameGenMode());
         m_player->loadMedia(streamUrl, startSeconds, resolved.mpvAid, resolved.mpvSid,
                             QString(), QString(), QString(), resolved.shaderProfile, expectSyncDelay);
         preloadExternalSubtitles(chosenSource, resolved);

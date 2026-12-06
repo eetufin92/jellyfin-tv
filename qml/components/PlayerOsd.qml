@@ -38,17 +38,32 @@ FocusScope {
         if (item) item.forceActiveFocus()
     }
 
+    function frameGenShortLabel(mode) {
+        var map = {
+            "off": "Off",
+            "tscale-oversample": "Oversample",
+            "tscale-linear": "mpv Linear",
+            "tscale-catmull": "Catmull",
+            "gpu-2x": "GPU 2x",
+            "gpu-smooth": "GPU Smooth"
+        }
+        return map[mode] || "Off"
+    }
+
     readonly property var actionButtons: {
         var arr = [
             { id: "playpause", label: (playerItem && playerItem.paused) ? "▶ Play" : "⏸ Pause" },
             { id: "audio", label: "Audio" },
             { id: "sub", label: "Subtitles" },
             { id: "chapters", label: "Chapters (" + Playback.chapters.length + ")" },
-            { id: "shader", label: "Shader: " + (playerItem ? playerItem.shaderProfile : "off") },
-            { id: "preset", label: "Preset" },
-            { id: "autoskip", label: "Auto-Skip: " + (AppConfig.autoSkipIntro ? "ON" : "OFF") },
-            { id: "sleep", label: Playback.sleepTimerMode === "off" ? "💤 Sleep: Off" : ("💤 " + Playback.sleepTimerLabel) }
+            { id: "shader", label: "Shader: " + (playerItem ? playerItem.shaderProfile : "off") }
         ]
+        if (Qt.platform.os === "android") {
+            arr.push({ id: "framegen", label: "Motion: " + frameGenShortLabel(AppConfig.frameGenMode) })
+        }
+        arr.push({ id: "preset", label: "Preset" })
+        arr.push({ id: "autoskip", label: "Auto-Skip: " + (AppConfig.autoSkipIntro ? "ON" : "OFF") })
+        arr.push({ id: "sleep", label: Playback.sleepTimerMode === "off" ? "💤 Sleep: Off" : ("💤 " + Playback.sleepTimerLabel) })
         if (Playback.hasNextEpisode) {
             arr.push({ id: "next", label: "Next Ep" })
         }
@@ -71,6 +86,8 @@ FocusScope {
             openDrawer("sub")
         } else if (id === "chapters") {
             openDrawer("chapters")
+        } else if (id === "framegen") {
+            openDrawer("framegen")
         } else if (id === "shader" && playerItem) {
             var cur = playerItem.shaderProfile
             var nxt = cur === "off" ? "anime4k-fast" : (cur === "anime4k-fast" ? "anime4k-hq" : "off")
@@ -544,6 +561,19 @@ FocusScope {
                     var m = sleepOpts[si]
                     list.push({ kind: "sleep", mode: "timed", mins: m, label: m + " minutes", active: false })
                 }
+            } else if (root.activeDrawer === "framegen") {
+                var fgModes = [
+                    { mode: "off", label: "Off (Native Timing)" },
+                    { mode: "tscale-oversample", label: "mpv Cadence (Oversample)" },
+                    { mode: "tscale-linear", label: "mpv Blend (Linear)" },
+                    { mode: "tscale-catmull", label: "mpv Blend (Catmull-Rom)" },
+                    { mode: "gpu-2x", label: "GPU Optical Flow (2x)" },
+                    { mode: "gpu-smooth", label: "GPU Optical Flow (Display Hz)" }
+                ]
+                for (var fi = 0; fi < fgModes.length; ++fi) {
+                    var fg = fgModes[fi]
+                    list.push({ kind: "framegen", mode: fg.mode, label: fg.label, active: AppConfig.frameGenMode === fg.mode })
+                }
             }
             return list
         }
@@ -561,6 +591,7 @@ FocusScope {
                     if (root.activeDrawer === "preset") return "Stream & Shader Presets"
                     if (root.activeDrawer === "version") return "Media Version"
                     if (root.activeDrawer === "sleep") return "Sleep Timer"
+                    if (root.activeDrawer === "framegen") return "Motion Smoothing / 2x Frame Gen"
                     return ""
                 }
                 color: Theme.textPrimary
@@ -610,6 +641,10 @@ FocusScope {
                             if (modelData.mode === "off") Playback.clearSleepTimer()
                             else if (modelData.mode === "episode") Playback.setSleepAfterEpisode()
                             else Playback.setSleepTimerMinutes(modelData.mins)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "framegen") {
+                            AppConfig.frameGenMode = modelData.mode
+                            if (playerItem) playerItem.setFrameGenMode(modelData.mode)
                             root.closeDrawer()
                         }
                     }

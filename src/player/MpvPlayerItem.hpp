@@ -1,9 +1,12 @@
 #pragma once
 
 #include <MpvAbstractItem>
+#include <QMetaObject>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+
+#include <atomic>
 
 class MpvPlayerItem : public MpvAbstractItem
 {
@@ -22,6 +25,8 @@ class MpvPlayerItem : public MpvAbstractItem
     Q_PROPERTY(QString shaderProfile READ shaderProfile WRITE setShaderProfile NOTIFY shaderProfileChanged)
     Q_PROPERTY(double playbackSpeed READ playbackSpeed WRITE setPlaybackSpeed NOTIFY playbackSpeedChanged)
     Q_PROPERTY(double panscan READ panscan WRITE setPanscan NOTIFY panscanChanged)
+    Q_PROPERTY(QString frameGenMode READ frameGenMode WRITE setFrameGenMode NOTIFY frameGenModeChanged)
+    Q_PROPERTY(double displayRefreshHz READ displayRefreshHz NOTIFY displayRefreshHzChanged)
 
 public:
     explicit MpvPlayerItem(QQuickItem *parent = nullptr);
@@ -40,6 +45,16 @@ public:
     QString shaderProfile() const { return m_shaderProfile; }
     double playbackSpeed() const { return m_playbackSpeed; }
     double panscan() const { return m_panscan; }
+    QString frameGenMode() const { return m_frameGenMode; }
+    double displayRefreshHz() const { return m_displayRefreshHz; }
+
+#ifdef Q_OS_ANDROID
+    Renderer *createRenderer() const override;
+    void onMpvFrameNeedsRender();
+    void onRendererReady();
+    void onWindowFrameSwapped();
+    void setFrameGenLoopActive(bool active) { m_frameGenLoopActive.store(active, std::memory_order_release); }
+#endif
 
     Q_INVOKABLE void loadMedia(const QString &url,
                                double startSeconds,
@@ -64,6 +79,7 @@ public:
     Q_INVOKABLE void setHdrToneMapping(const QString &mode);
     Q_INVOKABLE void setPlaybackSpeed(double speed);
     Q_INVOKABLE void setPanscan(double panscan);
+    Q_INVOKABLE void setFrameGenMode(const QString &mode);
 
 Q_SIGNALS:
     void positionChanged();
@@ -76,8 +92,15 @@ Q_SIGNALS:
     void shaderProfileChanged();
     void playbackSpeedChanged();
     void panscanChanged();
+    void frameGenModeChanged();
+    void displayRefreshHzChanged();
     void playbackReady();
     void playbackFinished();
+
+protected:
+#ifdef Q_OS_ANDROID
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+#endif
 
 private Q_SLOTS:
     void onMpvReady();
@@ -89,6 +112,8 @@ private:
     QString resolveShaderDirectory() const;
     QStringList shaderFilesForProfile(const QString &profile) const;
     void applyShaders();
+    void applyInterpolationSettings();
+    void refreshDisplayHz();
     void rebuildTrackLists(const QVariantList &rawTracks);
 
     bool m_ready = false;
@@ -107,6 +132,10 @@ private:
     QString m_hdrToneMapping = QStringLiteral("auto");
     double m_playbackSpeed = 1.0;
     double m_panscan = 0.0;
+    QString m_frameGenMode = QStringLiteral("off");
+    double m_displayRefreshHz = 60.0;
+    std::atomic<bool> m_frameGenLoopActive{false};
+    QMetaObject::Connection m_frameSwappedConn;
 
     QString m_pendingUrl;
     double m_pendingStart = 0.0;

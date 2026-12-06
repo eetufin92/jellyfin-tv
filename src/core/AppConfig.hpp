@@ -29,6 +29,7 @@ class AppConfig : public QObject
     Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping WRITE setHdrToneMapping NOTIFY configChanged)
     Q_PROPERTY(bool touchGesturesEnabled READ touchGesturesEnabled WRITE setTouchGesturesEnabled NOTIFY configChanged)
     Q_PROPERTY(QString windowMode READ windowMode WRITE setWindowMode NOTIFY configChanged)
+    Q_PROPERTY(QString frameGenMode READ frameGenMode WRITE setFrameGenMode NOTIFY configChanged)
 
 public:
     explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
@@ -95,6 +96,9 @@ public:
     QString windowMode() const { return m_windowMode; }
     void setWindowMode(const QString &mode);
 
+    QString frameGenMode() const { return m_frameGenMode; }
+    void setFrameGenMode(const QString &mode);
+
     bool load();
     bool save() const;
 
@@ -134,4 +138,5 @@ private:
     QString m_losslessScalingMode = QStringLiteral("off");
     bool m_touchGesturesEnabled = true;
     QString m_windowMode = QStringLiteral("fullscreen");
+    QString m_frameGenMode = QStringLiteral("off");
 };

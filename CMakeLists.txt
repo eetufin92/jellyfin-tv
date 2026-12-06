@@ -9,6 +9,7 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 REQUIRED COMPONENTS
   Core
   Gui
+  OpenGL
   Quick
   QuickControls2
   Network
@@ -87,6 +88,11 @@ set(APP_SOURCES
   src/system/LosslessScalingController.cpp
 )
 
+if(ANDROID)
+  list(APPEND APP_HEADERS src/player/AndroidFrameGenRenderer.hpp)
+  list(APPEND APP_SOURCES src/player/AndroidFrameGenRenderer.cpp)
+endif()
+
 qt_add_executable(jellyfin-tv
   MANUAL_FINALIZATION
   ${APP_SOURCES}
@@ -103,6 +109,7 @@ target_compile_definitions(jellyfin-tv PRIVATE
 target_link_libraries(jellyfin-tv PRIVATE
   Qt6::Core
   Qt6::Gui
+  Qt6::OpenGL
   Qt6::Quick
   Qt6::QuickControls2
   Qt6::Network

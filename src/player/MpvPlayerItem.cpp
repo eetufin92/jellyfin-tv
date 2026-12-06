@@ -6,8 +6,17 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QQuickWindow>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QVariantMap>
+
+#ifdef Q_OS_ANDROID
+#include "AndroidFrameGenRenderer.hpp"
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
 
 #ifndef JELLYFIN_TV_SHADER_DIR
 #define JELLYFIN_TV_SHADER_DIR "/usr/local/share/jellyfin-tv/shaders"
@@ -47,7 +56,8 @@ void MpvPlayerItem::onMpvReady()
     setProperty(QStringLiteral("sub-font-size"), 46);
     setProperty(QStringLiteral("sub-border-size"), 2.5);
     setProperty(QStringLiteral("osd-level"), 0);
-    setDisplayResample(m_displayResample);
+    refreshDisplayHz();
+    applyInterpolationSettings();
     setHdrToneMapping(m_hdrToneMapping);
     setProperty(QStringLiteral("speed"), m_playbackSpeed);
     setProperty(QStringLiteral("panscan"), m_panscan);
@@ -210,8 +220,98 @@ void MpvPlayerItem::setShaderProfile(const QString &profile)
 void MpvPlayerItem::setDisplayResample(bool enabled)
 {
     m_displayResample = enabled;
+    applyInterpolationSettings();
+}
+
+void MpvPlayerItem::setFrameGenMode(const QString &mode)
+{
+    static const QStringList kValidModes = {
+        QStringLiteral("off"),
+        QStringLiteral("tscale-oversample"),
+        QStringLiteral("tscale-linear"),
+        QStringLiteral("tscale-catmull"),
+        QStringLiteral("gpu-2x"),
+        QStringLiteral("gpu-smooth"),
+    };
+    const QString norm = kValidModes.contains(mode) ? mode : QStringLiteral("off");
+    if (m_frameGenMode == norm && m_ready) return;
+    m_frameGenMode = norm;
+    refreshDisplayHz();
+    applyInterpolationSettings();
+    update();
+    Q_EMIT frameGenModeChanged();
+}
+
+void MpvPlayerItem::refreshDisplayHz()
+{
+    double hz = 0.0;
+
+#ifdef Q_OS_ANDROID
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (context.isValid()) {
+        QJniObject display;
+        if (QNativeInterface::QAndroidApplication::sdkVersion() >= 30) {
+            display = context.callObjectMethod("getDisplay", "()Landroid/view/Display;");
+        }
+        if (!display.isValid()) {
+            QJniObject wm = context.callObjectMethod("getSystemService",
+                                                     "(Ljava/lang/String;)Ljava/lang/Object;",
+                                                     QJniObject::fromString(QStringLiteral("window")).object<jstring>());
+            if (wm.isValid()) {
+                display = wm.callObjectMethod("getDefaultDisplay", "()Landroid/view/Display;");
+            }
+        }
+        if (display.isValid()) {
+            hz = static_cast<double>(display.callMethod<jfloat>("getRefreshRate", "()F"));
+        }
+        QJniEnvironment env;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+#endif
+
+    if (hz <= 1.0 && window() && window()->screen()) {
+        hz = window()->screen()->refreshRate();
+    }
+    if (hz <= 1.0 && QGuiApplication::primaryScreen()) {
+        hz = QGuiApplication::primaryScreen()->refreshRate();
+    }
+
+    if (hz > 1.0 && !qFuzzyCompare(hz, m_displayRefreshHz)) {
+        m_displayRefreshHz = hz;
+        Q_EMIT displayRefreshHzChanged();
+    }
+}
+
+void MpvPlayerItem::applyInterpolationSettings()
+{
     if (!m_ready) return;
-    if (enabled) {
+
+#ifdef Q_OS_ANDROID
+    if (m_frameGenMode == QStringLiteral("tscale-oversample")
+        || m_frameGenMode == QStringLiteral("tscale-linear")
+        || m_frameGenMode == QStringLiteral("tscale-catmull")) {
+        refreshDisplayHz();
+        const QString tscale = (m_frameGenMode == QStringLiteral("tscale-linear"))
+                                   ? QStringLiteral("linear")
+                                   : ((m_frameGenMode == QStringLiteral("tscale-catmull"))
+                                          ? QStringLiteral("catmull_rom")
+                                          : QStringLiteral("oversample"));
+        if (m_displayRefreshHz > 1.0) {
+            setProperty(QStringLiteral("display-fps-override"), m_displayRefreshHz);
+        }
+        setProperty(QStringLiteral("video-sync"), QStringLiteral("display-resample"));
+        setProperty(QStringLiteral("interpolation"), true);
+        setProperty(QStringLiteral("tscale"), tscale);
+        setProperty(QStringLiteral("video-sync-max-video-change"), 5);
+    } else {
+        setProperty(QStringLiteral("display-fps-override"), 0);
+        setProperty(QStringLiteral("video-sync"), QStringLiteral("audio"));
+        setProperty(QStringLiteral("interpolation"), false);
+    }
+#else
+    if (m_displayResample) {
         setProperty(QStringLiteral("video-sync"), QStringLiteral("display-resample"));
         setProperty(QStringLiteral("interpolation"), true);
         setProperty(QStringLiteral("tscale"), QStringLiteral("oversample"));
@@ -219,7 +319,49 @@ void MpvPlayerItem::setDisplayResample(bool enabled)
         setProperty(QStringLiteral("video-sync"), QStringLiteral("audio"));
         setProperty(QStringLiteral("interpolation"), false);
     }
+#endif
 }
+
+#ifdef Q_OS_ANDROID
+QQuickFramebufferObject::Renderer *MpvPlayerItem::createRenderer() const
+{
+    return new AndroidFrameGenRenderer(const_cast<MpvPlayerItem *>(this), mpvController()->mpv());
+}
+
+void MpvPlayerItem::onMpvFrameNeedsRender()
+{
+    update();
+}
+
+void MpvPlayerItem::onRendererReady()
+{
+    Q_EMIT ready();
+}
+
+void MpvPlayerItem::onWindowFrameSwapped()
+{
+    if (m_frameGenLoopActive.load(std::memory_order_acquire) && m_mediaLoaded && !m_paused) {
+        update();
+    }
+}
+
+void MpvPlayerItem::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    if (change == ItemSceneChange) {
+        if (m_frameSwappedConn) {
+            disconnect(m_frameSwappedConn);
+            m_frameSwappedConn = {};
+        }
+        if (value.window) {
+            m_frameSwappedConn = connect(value.window, &QQuickWindow::frameSwapped,
+                                         this, &MpvPlayerItem::onWindowFrameSwapped,
+                                         Qt::QueuedConnection);
+            refreshDisplayHz();
+        }
+    }
+    MpvAbstractItem::itemChange(change, value);
+}
+#endif
 
 void MpvPlayerItem::setHdrToneMapping(const QString &mode)
 {

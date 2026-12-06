@@ -215,6 +215,23 @@ void AppConfig::setWindowMode(const QString &mode)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setFrameGenMode(const QString &mode)
+{
+    static const QStringList valid{
+        QStringLiteral("off"),
+        QStringLiteral("tscale-oversample"),
+        QStringLiteral("tscale-linear"),
+        QStringLiteral("tscale-catmull"),
+        QStringLiteral("gpu-2x"),
+        QStringLiteral("gpu-smooth"),
+    };
+    const QString clean = valid.contains(mode) ? mode : QStringLiteral("off");
+    if (m_frameGenMode == clean) return;
+    m_frameGenMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
 bool AppConfig::load()
 {
     QFile file(m_configPath);
@@ -276,6 +293,16 @@ bool AppConfig::load()
     m_windowMode = (obj.value(QStringLiteral("windowMode")).toString(QStringLiteral("fullscreen")) == QStringLiteral("windowed"))
                        ? QStringLiteral("windowed")
                        : QStringLiteral("fullscreen");
+    const QString fg = obj.value(QStringLiteral("frameGenMode")).toString(QStringLiteral("off"));
+    static const QStringList validFg{
+        QStringLiteral("off"),
+        QStringLiteral("tscale-oversample"),
+        QStringLiteral("tscale-linear"),
+        QStringLiteral("tscale-catmull"),
+        QStringLiteral("gpu-2x"),
+        QStringLiteral("gpu-smooth"),
+    };
+    m_frameGenMode = validFg.contains(fg) ? fg : QStringLiteral("off");
     return true;
 }
 
@@ -306,6 +333,7 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
     obj.insert(QStringLiteral("touchGesturesEnabled"), m_touchGesturesEnabled);
     obj.insert(QStringLiteral("windowMode"), m_windowMode);
+    obj.insert(QStringLiteral("frameGenMode"), m_frameGenMode);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
