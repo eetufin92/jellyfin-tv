@@ -78,7 +78,7 @@ void main() {
 }
 )";
 
-// Pass 2: Coarse-to-quarter-texel block matching (up to +/-7 flow texels) with zero-motion subtitle bias
+// Pass 2: Symmetric midpoint-centered 3x3 block matching (+/-5.75 flow texels, quarter-texel precision)
 const char *kFlowFragSrc = R"(
 uniform sampler2D uPrevLuma;
 uniform sampler2D uCurrLuma;
@@ -88,26 +88,22 @@ in vec2 vUv;
 out vec4 fragColor;
 
 float patchCost(vec2 offsetTexels) {
-    vec2 du = offsetTexels * uFlowTexel;
+    vec2 halfDu = 0.5 * offsetTexels * uFlowTexel;
     float cost = 0.0;
-    vec3 p0 = texture(uPrevLuma, clamp(vUv, 0.0, 1.0)).rgb;
-    vec3 c0 = texture(uCurrLuma, clamp(vUv + du, 0.0, 1.0)).rgb;
-    vec3 d0 = abs(p0 - c0);
-    cost += (d0.r + 0.45 * (d0.g + d0.b)) * 1.4;
+    float wSum = 0.0;
 
-    vec2 taps[4] = vec2[4](
-        vec2(uFlowTexel.x, 0.0),
-        vec2(-uFlowTexel.x, 0.0),
-        vec2(0.0, uFlowTexel.y),
-        vec2(0.0, -uFlowTexel.y)
-    );
-    for (int i = 0; i < 4; ++i) {
-        vec3 p = texture(uPrevLuma, clamp(vUv + taps[i], 0.0, 1.0)).rgb;
-        vec3 c = texture(uCurrLuma, clamp(vUv + taps[i] + du, 0.0, 1.0)).rgb;
-        vec3 d = abs(p - c);
-        cost += d.r + 0.45 * (d.g + d.b);
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 tap = vec2(float(x), float(y)) * uFlowTexel;
+            float w = (x == 0 && y == 0) ? 1.6 : ((x == 0 || y == 0) ? 1.0 : 0.7);
+            vec3 p = texture(uPrevLuma, clamp(vUv + tap - halfDu, 0.0, 1.0)).rgb;
+            vec3 c = texture(uCurrLuma, clamp(vUv + tap + halfDu, 0.0, 1.0)).rgb;
+            vec3 d = abs(p - c);
+            cost += (d.r + 0.4 * (d.g + d.b)) * w;
+            wSum += w;
+        }
     }
-    return cost / 5.4;
+    return cost / wSum + 0.00045 * length(offsetTexels);
 }
 
 void main() {
@@ -115,13 +111,13 @@ void main() {
     float bestCost = zeroCost;
     vec2 bestOff = vec2(0.0, 0.0);
 
-    // Coarse 5x5 grid with step 3 texels (+/- 6 texels -> wide motion coverage)
-    for (int y = -6; y <= 6; y += 3) {
-        for (int x = -6; x <= 6; x += 3) {
+    // Coarse 5x5 grid with step 2 texels (covers [-4..+4] continuously with refinement)
+    for (int y = -4; y <= 4; y += 2) {
+        for (int x = -4; x <= 4; x += 2) {
             if (x == 0 && y == 0) continue;
             vec2 cand = vec2(float(x), float(y));
             float c = patchCost(cand);
-            if (c + 0.002 < bestCost) {
+            if (c < bestCost) {
                 bestCost = c;
                 bestOff = cand;
             }
@@ -156,7 +152,7 @@ void main() {
         }
     }
 
-    // Quarter-texel refinement (~2px precision at 1080p/1600p)
+    // Quarter-texel refinement
     vec2 base3 = bestOff;
     vec2 quarterTaps[4] = vec2[4](
         vec2(0.25, 0.0), vec2(-0.25, 0.0), vec2(0.0, 0.25), vec2(0.0, -0.25)
@@ -170,52 +166,61 @@ void main() {
         }
     }
 
-    // Subtle zero-motion bias keeps stationary subtitles/UI locked while catching slow pans
-    if (bestCost + 0.0018 >= zeroCost) {
+    // Reject random flat-sky/noise matches; preserve zero-motion subtitles cleanly
+    if (!(bestCost + 0.004 < zeroCost && bestCost < zeroCost * 0.85)) {
         bestOff = vec2(0.0, 0.0);
         bestCost = zeroCost;
     }
 
     vec2 flowUv = bestOff * uFlowTexel;
-    float gainBoost = clamp((zeroCost - bestCost) * 6.0, 0.0, 0.5);
-    float conf = clamp(1.0 - bestCost * 2.2 + gainBoost, 0.30, 1.0);
+    float relImprove = clamp((zeroCost - bestCost) / max(zeroCost, 0.015), 0.0, 1.0);
+    float absQuality = clamp(1.0 - bestCost * 4.5, 0.0, 1.0);
+    float conf = (bestOff == vec2(0.0, 0.0)) ? 0.0 : (relImprove * absQuality);
     vec2 enc = clamp(flowUv / (2.0 * uMaxFlowUv) + 0.5, 0.0, 1.0);
     fragColor = vec4(enc, conf, 1.0);
 }
 )";
 
-// Pass 3: Edge-preserving bilateral spatial filter on motion field
+// Pass 3: Edge-preserving bilateral spatial filter on midpoint motion field
 const char *kSmoothFragSrc = R"(
 uniform sampler2D uFlowTex;
 uniform sampler2D uPrevLuma;
+uniform sampler2D uCurrLuma;
 uniform vec2 uFlowTexel;
 in vec2 vUv;
 out vec4 fragColor;
 
+float midLuma(vec2 uv) {
+    return 0.5 * (texture(uPrevLuma, uv).r + texture(uCurrLuma, uv).r);
+}
+
 void main() {
-    float lumaC = texture(uPrevLuma, vUv).r;
-    vec3 accFlow = vec3(0.0);
+    float lumaC = midLuma(vUv);
+    vec2 accFlow = vec2(0.0);
+    float accConf = 0.0;
     float accW = 0.0;
 
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             vec2 uv = clamp(vUv + vec2(float(x), float(y)) * uFlowTexel, 0.0, 1.0);
             vec3 f = texture(uFlowTex, uv).rgb;
-            float lumaN = texture(uPrevLuma, uv).r;
+            float lumaN = midLuma(uv);
             float spatialW = (x == 0 && y == 0) ? 1.5 : 1.0;
-            float edgeW = exp(-abs(lumaC - lumaN) * 14.0);
-            float w = spatialW * edgeW * (0.25 + 0.75 * f.b);
-            accFlow += f * w;
+            float edgeW = exp(-abs(lumaC - lumaN) * 16.0);
+            float w = spatialW * edgeW * (0.15 + 0.85 * f.b);
+            accFlow += f.rg * w;
+            accConf += f.b * (spatialW * edgeW);
             accW += w;
         }
     }
 
-    vec3 outFlow = (accW > 0.0001) ? (accFlow / accW) : texture(uFlowTex, vUv).rgb;
-    fragColor = vec4(outFlow, 1.0);
+    vec2 outUv = (accW > 0.0001) ? (accFlow / accW) : texture(uFlowTex, vUv).rg;
+    float outConf = clamp(accConf / 9.5, 0.0, 1.0);
+    fragColor = vec4(outUv, outConf, 1.0);
 }
 )";
 
-// Pass 4: Bidirectional motion-compensated warp + smooth occlusion blend
+// Pass 4: Bidirectional motion-compensated warp + strict occlusion/scene-cut protection
 const char *kWarpFragSrc = R"(
 uniform sampler2D uPrevTex;
 uniform sampler2D uCurrTex;
@@ -238,13 +243,24 @@ void main() {
     vec3 origP = texture(uPrevTex, vUv).rgb;
     vec3 origC = texture(uCurrTex, vUv).rgb;
 
-    float mismatch = length(warpP - warpC);
-    float warpWeight = clamp(conf * smoothstep(0.68, 0.12, mismatch), 0.18, 1.0);
+    float origDiff = length(origP - origC);
+    float warpDiff = length(warpP - warpC);
+
+    // Scene cut / large occlusion: avoid ghosting or smearing across cut
+    if (origDiff > 0.55 && warpDiff > 0.32) {
+        fragColor = vec4((uAlpha < 0.5) ? origP : origC, 1.0);
+        return;
+    }
+
+    // Only warp pixels where tracking actually improved or cleanly matched alignment
+    float improvement = clamp((origDiff - warpDiff + 0.03) / max(origDiff, 0.06), 0.0, 1.0);
+    float warpQuality = conf * smoothstep(0.26, 0.04, warpDiff) * improvement;
 
     vec3 warpedBlend = mix(warpP, warpC, uAlpha);
-    vec3 linearBlend = mix(origP, origC, uAlpha);
+    vec3 sharpOrig = (uAlpha < 0.5) ? origP : origC;
+    vec3 fallback = mix(sharpOrig, mix(origP, origC, uAlpha), 0.25);
 
-    fragColor = vec4(mix(linearBlend, warpedBlend, warpWeight), 1.0);
+    fragColor = vec4(mix(fallback, warpedBlend, warpQuality), 1.0);
 }
 )";
 
@@ -500,7 +516,7 @@ void AndroidFrameGenRenderer::runOpticalFlowPasses(QOpenGLFunctions *gl, const Q
     m_flowProg->setUniformValue("uPrevLuma", 0);
     m_flowProg->setUniformValue("uCurrLuma", 1);
     m_flowProg->setUniformValue("uFlowTexel", QVector2D(1.0f / flowSize.width(), 1.0f / flowSize.height()));
-    m_flowProg->setUniformValue("uMaxFlowUv", QVector2D(7.0f / flowSize.width(), 7.0f / flowSize.height()));
+    m_flowProg->setUniformValue("uMaxFlowUv", QVector2D(6.0f / flowSize.width(), 6.0f / flowSize.height()));
     drawFullscreenQuad(gl);
     m_flowProg->release();
 
@@ -511,12 +527,17 @@ void AndroidFrameGenRenderer::runOpticalFlowPasses(QOpenGLFunctions *gl, const Q
     gl->glBindTexture(GL_TEXTURE_2D, m_flowFbo->texture());
     gl->glActiveTexture(GL_TEXTURE1);
     gl->glBindTexture(GL_TEXTURE_2D, m_lumaFbo[prevIdx]->texture());
+    gl->glActiveTexture(GL_TEXTURE2);
+    gl->glBindTexture(GL_TEXTURE_2D, m_lumaFbo[m_currIdx]->texture());
     m_smoothProg->setUniformValue("uFlowTex", 0);
     m_smoothProg->setUniformValue("uPrevLuma", 1);
+    m_smoothProg->setUniformValue("uCurrLuma", 2);
     m_smoothProg->setUniformValue("uFlowTexel", QVector2D(1.0f / flowSize.width(), 1.0f / flowSize.height()));
     drawFullscreenQuad(gl);
     m_smoothProg->release();
 
+    gl->glActiveTexture(GL_TEXTURE2);
+    gl->glBindTexture(GL_TEXTURE_2D, 0);
     gl->glActiveTexture(GL_TEXTURE1);
     gl->glBindTexture(GL_TEXTURE_2D, 0);
     gl->glActiveTexture(GL_TEXTURE0);
@@ -543,7 +564,7 @@ void AndroidFrameGenRenderer::renderWarpedFrame(QOpenGLFunctions *gl, QOpenGLFra
     m_warpProg->setUniformValue("uPrevTex", 0);
     m_warpProg->setUniformValue("uCurrTex", 1);
     m_warpProg->setUniformValue("uFlowTex", 2);
-    m_warpProg->setUniformValue("uMaxFlowUv", QVector2D(7.0f / m_flowSize.width(), 7.0f / m_flowSize.height()));
+    m_warpProg->setUniformValue("uMaxFlowUv", QVector2D(6.0f / m_flowSize.width(), 6.0f / m_flowSize.height()));
     m_warpProg->setUniformValue("uAlpha", alpha);
     drawFullscreenQuad(gl);
     m_warpProg->release();
