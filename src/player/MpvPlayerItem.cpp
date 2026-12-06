@@ -7,9 +7,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QVariantMap>
 
 #ifdef Q_OS_ANDROID
@@ -56,6 +58,8 @@ void MpvPlayerItem::onMpvReady()
     setProperty(QStringLiteral("sub-font-size"), 46);
     setProperty(QStringLiteral("sub-border-size"), 2.5);
     setProperty(QStringLiteral("osd-level"), 0);
+    setPreferredHighRefreshRate(m_frameGenMode != QStringLiteral("off"));
+    ensureFrameSwappedConnection(window());
     refreshDisplayHz();
     applyInterpolationSettings();
     setHdrToneMapping(m_hdrToneMapping);
@@ -236,10 +240,120 @@ void MpvPlayerItem::setFrameGenMode(const QString &mode)
     const QString norm = kValidModes.contains(mode) ? mode : QStringLiteral("off");
     if (m_frameGenMode == norm && m_ready) return;
     m_frameGenMode = norm;
+    const bool active = (norm != QStringLiteral("off"));
+    setPreferredHighRefreshRate(active);
+    ensureFrameSwappedConnection(window());
     refreshDisplayHz();
     applyInterpolationSettings();
+    if (!active) {
+        m_frameGenLoopActive.store(false, std::memory_order_release);
+        setFrameGenStats(QString());
+    }
     update();
     Q_EMIT frameGenModeChanged();
+}
+
+void MpvPlayerItem::setPreferredHighRefreshRate(bool enable)
+{
+#ifdef Q_OS_ANDROID
+    QPointer<MpvPlayerItem> safeThis(this);
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([enable, safeThis]() {
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) return;
+        QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+        if (!window.isValid()) return;
+        QJniObject lp = window.callObjectMethod("getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
+        if (!lp.isValid()) return;
+
+        if (!enable) {
+            lp.setField<jint>("preferredDisplayModeId", 0);
+            lp.setField<jfloat>("preferredRefreshRate", 0.0f);
+            window.callMethod<void>("setAttributes", "(Landroid/view/WindowManager$LayoutParams;)V", lp.object());
+        } else {
+            QJniObject display;
+            if (QNativeInterface::QAndroidApplication::sdkVersion() >= 30) {
+                display = activity.callObjectMethod("getDisplay", "()Landroid/view/Display;");
+            }
+            if (!display.isValid()) {
+                QJniObject wm = activity.callObjectMethod("getSystemService",
+                                                          "(Ljava/lang/String;)Ljava/lang/Object;",
+                                                          QJniObject::fromString(QStringLiteral("window")).object<jstring>());
+                if (wm.isValid()) {
+                    display = wm.callObjectMethod("getDefaultDisplay", "()Landroid/view/Display;");
+                }
+            }
+            if (display.isValid()) {
+                QJniObject curMode = display.callObjectMethod("getMode", "()Landroid/view/Display$Mode;");
+                QJniObject modesObj = display.callObjectMethod("getSupportedModes", "()[Landroid/view/Display$Mode;");
+                if (curMode.isValid() && modesObj.isValid()) {
+                    const jint curW = curMode.callMethod<jint>("getPhysicalWidth", "()I");
+                    const jint curH = curMode.callMethod<jint>("getPhysicalHeight", "()I");
+                    jint bestModeId = curMode.callMethod<jint>("getModeId", "()I");
+                    jfloat bestHz = curMode.callMethod<jfloat>("getRefreshRate", "()F");
+
+                    QJniEnvironment env;
+                    auto modesArr = modesObj.object<jobjectArray>();
+                    const jsize count = env->GetArrayLength(modesArr);
+                    for (jsize i = 0; i < count; ++i) {
+                        QJniObject m = QJniObject::fromLocalRef(env->GetObjectArrayElement(modesArr, i));
+                        if (!m.isValid()) continue;
+                        const jint w = m.callMethod<jint>("getPhysicalWidth", "()I");
+                        const jint h = m.callMethod<jint>("getPhysicalHeight", "()I");
+                        const jfloat hz = m.callMethod<jfloat>("getRefreshRate", "()F");
+                        if (w == curW && h == curH && hz > bestHz + 0.1f) {
+                            bestHz = hz;
+                            bestModeId = m.callMethod<jint>("getModeId", "()I");
+                        }
+                    }
+                    lp.setField<jint>("preferredDisplayModeId", bestModeId);
+                    lp.setField<jfloat>("preferredRefreshRate", bestHz);
+                    window.callMethod<void>("setAttributes", "(Landroid/view/WindowManager$LayoutParams;)V", lp.object());
+                }
+            }
+        }
+
+        QJniEnvironment env;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        if (safeThis) {
+            QMetaObject::invokeMethod(safeThis, [safeThis]() {
+                if (safeThis) {
+                    QTimer::singleShot(150, safeThis, [safeThis]() {
+                        if (safeThis) safeThis->refreshDisplayHz();
+                    });
+                }
+            }, Qt::QueuedConnection);
+        }
+    });
+#else
+    Q_UNUSED(enable)
+#endif
+}
+
+void MpvPlayerItem::ensureFrameSwappedConnection(QQuickWindow *win)
+{
+    if (!win) {
+        if (m_frameSwappedConn) {
+            disconnect(m_frameSwappedConn);
+            m_frameSwappedConn = {};
+        }
+        return;
+    }
+#ifdef Q_OS_ANDROID
+    if (!m_frameSwappedConn) {
+        m_frameSwappedConn = connect(win, &QQuickWindow::frameSwapped,
+                                     this, &MpvPlayerItem::onWindowFrameSwapped,
+                                     Qt::QueuedConnection);
+    }
+#endif
+}
+
+void MpvPlayerItem::setFrameGenStats(const QString &stats)
+{
+    if (m_frameGenStats == stats) return;
+    m_frameGenStats = stats;
+    Q_EMIT frameGenStatsChanged();
 }
 
 void MpvPlayerItem::refreshDisplayHz()
@@ -336,6 +450,7 @@ void MpvPlayerItem::onMpvFrameNeedsRender()
 
 void MpvPlayerItem::onRendererReady()
 {
+    ensureFrameSwappedConnection(window());
     Q_EMIT ready();
 }
 
@@ -353,10 +468,8 @@ void MpvPlayerItem::itemChange(ItemChange change, const ItemChangeData &value)
             disconnect(m_frameSwappedConn);
             m_frameSwappedConn = {};
         }
+        ensureFrameSwappedConnection(value.window);
         if (value.window) {
-            m_frameSwappedConn = connect(value.window, &QQuickWindow::frameSwapped,
-                                         this, &MpvPlayerItem::onWindowFrameSwapped,
-                                         Qt::QueuedConnection);
             refreshDisplayHz();
         }
     }

@@ -133,7 +133,10 @@ int main(int argc, char *argv[])
 #endif
 
     QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
-#ifndef Q_OS_ANDROID
+#ifdef Q_OS_ANDROID
+    fmt.setRenderableType(QSurfaceFormat::OpenGLES);
+    fmt.setVersion(3, 0);
+#else
     fmt.setRenderableType(QSurfaceFormat::OpenGL);
 #endif
     fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);

@@ -43,6 +43,7 @@ private:
     void renderWarpedFrame(QOpenGLFunctions *gl, QOpenGLFramebufferObject *targetFbo, float alpha);
     void blitTexture(QOpenGLFunctions *gl, QOpenGLFramebufferObject *targetFbo, GLuint texId);
     void drawFullscreenQuad(QOpenGLFunctions *gl);
+    void publishStats();
 
     struct CallbackCtx {
         QPointer<MpvPlayerItem> item;
@@ -87,9 +88,17 @@ private:
     bool m_hasCurr = false;
     bool m_hasPrev = false;
     bool m_pairValid = false;
-    bool m_midpointRendered = false;
     QElapsedTimer m_frameTimer;
+    QElapsedTimer m_mpvUpdateTimer;
     double m_estIntervalMs = 41.67;
+
+    // Live diagnostics
+    QString m_glStatus = QStringLiteral("Init");
+    QString m_bypassReason;
+    QElapsedTimer m_statTimer;
+    int m_statOutFrames = 0;
+    int m_statMpvFrames = 0;
+    int m_statWarpedFrames = 0;
 };
 
 #endif // Q_OS_ANDROID

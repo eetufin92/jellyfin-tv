@@ -27,6 +27,7 @@ class MpvPlayerItem : public MpvAbstractItem
     Q_PROPERTY(double panscan READ panscan WRITE setPanscan NOTIFY panscanChanged)
     Q_PROPERTY(QString frameGenMode READ frameGenMode WRITE setFrameGenMode NOTIFY frameGenModeChanged)
     Q_PROPERTY(double displayRefreshHz READ displayRefreshHz NOTIFY displayRefreshHzChanged)
+    Q_PROPERTY(QString frameGenStats READ frameGenStats NOTIFY frameGenStatsChanged)
 
 public:
     explicit MpvPlayerItem(QQuickItem *parent = nullptr);
@@ -47,6 +48,7 @@ public:
     double panscan() const { return m_panscan; }
     QString frameGenMode() const { return m_frameGenMode; }
     double displayRefreshHz() const { return m_displayRefreshHz; }
+    QString frameGenStats() const { return m_frameGenStats; }
 
 #ifdef Q_OS_ANDROID
     Renderer *createRenderer() const override;
@@ -55,6 +57,7 @@ public:
     void onWindowFrameSwapped();
     void setFrameGenLoopActive(bool active) { m_frameGenLoopActive.store(active, std::memory_order_release); }
 #endif
+    void setFrameGenStats(const QString &stats);
 
     Q_INVOKABLE void loadMedia(const QString &url,
                                double startSeconds,
@@ -94,6 +97,7 @@ Q_SIGNALS:
     void panscanChanged();
     void frameGenModeChanged();
     void displayRefreshHzChanged();
+    void frameGenStatsChanged();
     void playbackReady();
     void playbackFinished();
 
@@ -114,6 +118,8 @@ private:
     void applyShaders();
     void applyInterpolationSettings();
     void refreshDisplayHz();
+    void setPreferredHighRefreshRate(bool enable);
+    void ensureFrameSwappedConnection(QQuickWindow *win);
     void rebuildTrackLists(const QVariantList &rawTracks);
 
     bool m_ready = false;
@@ -134,6 +140,7 @@ private:
     double m_panscan = 0.0;
     QString m_frameGenMode = QStringLiteral("off");
     double m_displayRefreshHz = 60.0;
+    QString m_frameGenStats;
     std::atomic<bool> m_frameGenLoopActive{false};
     QMetaObject::Connection m_frameSwappedConn;
 

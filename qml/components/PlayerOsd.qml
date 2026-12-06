@@ -164,6 +164,14 @@ FocusScope {
                 font.pixelSize: Theme.px(20)
                 elide: Text.ElideRight
             }
+            Text {
+                visible: Qt.platform.os === "android" && AppConfig.frameGenMode !== "off" && playerItem && playerItem.frameGenStats !== ""
+                width: parent.width
+                text: playerItem ? playerItem.frameGenStats : ""
+                color: "#38bdf8"
+                font.pixelSize: Theme.px(16)
+                elide: Text.ElideRight
+            }
         }
 
         // Mobile-only gesture hint strip + Screen Lock button (hidden on Desktop and Android TV)
@@ -599,10 +607,21 @@ FocusScope {
                 font.bold: true
             }
 
+            Text {
+                visible: root.activeDrawer === "framegen" && playerItem !== null
+                width: parent.width
+                text: (playerItem && playerItem.frameGenStats !== "")
+                          ? playerItem.frameGenStats
+                          : ("Display: " + (playerItem ? Math.round(playerItem.displayRefreshHz) : 0) + "Hz")
+                color: "#38bdf8"
+                font.pixelSize: Theme.px(16)
+                wrapMode: Text.Wrap
+            }
+
             ListView {
                 id: drawerList
                 width: parent.width
-                height: parent.height - Theme.px(70)
+                height: parent.height - Theme.px(root.activeDrawer === "framegen" ? 115 : 70)
                 spacing: Theme.px(12)
                 clip: true
                 model: drawerPanel.drawerItems
