@@ -134,16 +134,14 @@ FocusScope {
             rows.push({
                 rowId: "framegen",
                 libId: "",
-                title: "Motion Smoothing / 2x Frame Gen",
-                subtitle: "Test mpv display-fps-override temporal blending vs GPU OpenGL optical-flow 2x",
+                title: "Motion Smoothing",
+                subtitle: "Uses mpv display-fps-override temporal resampling locked to screen refresh",
                 value: {
                     "off": "Off",
                     "tscale-oversample": "mpv Cadence (Oversample)",
                     "tscale-linear": "mpv Blend (Linear)",
-                    "tscale-catmull": "mpv Blend (Catmull-Rom)",
-                    "gpu-2x": "GPU Optical Flow (2x)",
-                    "gpu-smooth": "GPU Optical Flow (Display Hz)"
-                }[AppConfig.frameGenMode] || "Off"
+                    "tscale-catmull": "mpv Blend (Catmull-Rom)"
+                }[AppConfig.frameGenMode] || "mpv Cadence (Oversample)"
             })
         }
 
@@ -292,7 +290,7 @@ FocusScope {
         } else if (row.rowId === "resample") {
             AppConfig.useDisplayResample = !AppConfig.useDisplayResample
         } else if (row.rowId === "framegen") {
-            var fgOrder = ["off", "tscale-oversample", "tscale-linear", "tscale-catmull", "gpu-2x", "gpu-smooth"]
+            var fgOrder = ["off", "tscale-oversample", "tscale-linear", "tscale-catmull"]
             var fgIdx = fgOrder.indexOf(AppConfig.frameGenMode)
             AppConfig.frameGenMode = fgOrder[(fgIdx + 1) % fgOrder.length]
         } else if (row.rowId === "hdrtonemap") {

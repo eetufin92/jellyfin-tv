@@ -5,14 +5,9 @@
 #ifdef Q_OS_ANDROID
 
 #include <QElapsedTimer>
-#include <QOpenGLBuffer>
 #include <QOpenGLFramebufferObject>
-#include <QOpenGLFunctions>
-#include <QOpenGLShaderProgram>
-#include <QOpenGLVertexArrayObject>
 #include <QPointer>
 #include <QQuickFramebufferObject>
-#include <QSize>
 #include <QString>
 
 #include <mpv/client.h>
@@ -23,8 +18,8 @@
 
 class MpvPlayerItem;
 
-/// Custom OpenGL ES 3.0 renderer for Android supporting passthrough mpv rendering
-/// as well as GPU motion-compensated 2x / Display-Hz frame generation.
+/// Lightweight Android renderer supporting native passthrough as well as VSync-driven
+/// mpv display-resample / tscale temporal cadence smoothing.
 class AndroidFrameGenRenderer : public QQuickFramebufferObject::Renderer
 {
 public:
@@ -36,13 +31,7 @@ public:
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override;
 
 private:
-    bool ensureGlPipeline(const QSize &targetSize, QOpenGLFunctions *gl);
-    void destroyGlPipeline();
     void renderPassthrough(QOpenGLFramebufferObject *targetFbo, bool nonBlocking);
-    void runOpticalFlowPasses(QOpenGLFunctions *gl, const QSize &flowSize);
-    void renderWarpedFrame(QOpenGLFunctions *gl, QOpenGLFramebufferObject *targetFbo, float alpha);
-    void blitTexture(QOpenGLFunctions *gl, QOpenGLFramebufferObject *targetFbo, GLuint texId);
-    void drawFullscreenQuad(QOpenGLFunctions *gl);
     void publishStats();
 
     struct CallbackCtx {
@@ -63,45 +52,10 @@ private:
     double m_containerFps = 0.0;
     double m_screenHz = 60.0;
 
-    // GL resources
-    bool m_glInitAttempted = false;
-    bool m_glReady = false;
-    QSize m_pipelineSize;
-    QSize m_srcSize;
-    QSize m_flowSize;
-
-    std::unique_ptr<QOpenGLFramebufferObject> m_srcFbo[2];
-    std::unique_ptr<QOpenGLFramebufferObject> m_midFbo;
-    std::unique_ptr<QOpenGLFramebufferObject> m_lumaFbo[2];
-    std::unique_ptr<QOpenGLFramebufferObject> m_flowFbo;
-    std::unique_ptr<QOpenGLFramebufferObject> m_flowSmoothFbo;
-
-    std::unique_ptr<QOpenGLShaderProgram> m_lumaProg;
-    std::unique_ptr<QOpenGLShaderProgram> m_flowProg;
-    std::unique_ptr<QOpenGLShaderProgram> m_smoothProg;
-    std::unique_ptr<QOpenGLShaderProgram> m_warpProg;
-    std::unique_ptr<QOpenGLShaderProgram> m_blitProg;
-
-    QOpenGLVertexArrayObject m_vao;
-    QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
-
-    // Frame pair & pacing state
-    int m_currIdx = 0;
-    bool m_hasCurr = false;
-    bool m_hasPrev = false;
-    bool m_pairValid = false;
-    bool m_midValid = false;
-    QElapsedTimer m_frameTimer;
-    QElapsedTimer m_mpvUpdateTimer;
-    double m_estIntervalMs = 41.67;
-
     // Live diagnostics
-    QString m_glStatus = QStringLiteral("Init");
-    QString m_bypassReason;
     QElapsedTimer m_statTimer;
     int m_statOutFrames = 0;
     int m_statMpvFrames = 0;
-    int m_statWarpedFrames = 0;
 };
 
 #endif // Q_OS_ANDROID

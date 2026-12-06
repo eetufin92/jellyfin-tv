@@ -42,12 +42,10 @@ FocusScope {
         var map = {
             "off": "Off",
             "tscale-oversample": "Oversample",
-            "tscale-linear": "mpv Linear",
-            "tscale-catmull": "Catmull",
-            "gpu-2x": "GPU 2x",
-            "gpu-smooth": "GPU Smooth"
+            "tscale-linear": "Linear",
+            "tscale-catmull": "Catmull"
         }
-        return map[mode] || "Off"
+        return map[mode] || "Oversample"
     }
 
     readonly property var actionButtons: {
@@ -574,9 +572,7 @@ FocusScope {
                     { mode: "off", label: "Off (Native Timing)" },
                     { mode: "tscale-oversample", label: "mpv Cadence (Oversample)" },
                     { mode: "tscale-linear", label: "mpv Blend (Linear)" },
-                    { mode: "tscale-catmull", label: "mpv Blend (Catmull-Rom)" },
-                    { mode: "gpu-2x", label: "GPU Optical Flow (2x)" },
-                    { mode: "gpu-smooth", label: "GPU Optical Flow (Display Hz)" }
+                    { mode: "tscale-catmull", label: "mpv Blend (Catmull-Rom)" }
                 ]
                 for (var fi = 0; fi < fgModes.length; ++fi) {
                     var fg = fgModes[fi]
@@ -599,7 +595,7 @@ FocusScope {
                     if (root.activeDrawer === "preset") return "Stream & Shader Presets"
                     if (root.activeDrawer === "version") return "Media Version"
                     if (root.activeDrawer === "sleep") return "Sleep Timer"
-                    if (root.activeDrawer === "framegen") return "Motion Smoothing / 2x Frame Gen"
+                    if (root.activeDrawer === "framegen") return "Motion Smoothing"
                     return ""
                 }
                 color: Theme.textPrimary

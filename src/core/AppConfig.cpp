@@ -222,10 +222,8 @@ void AppConfig::setFrameGenMode(const QString &mode)
         QStringLiteral("tscale-oversample"),
         QStringLiteral("tscale-linear"),
         QStringLiteral("tscale-catmull"),
-        QStringLiteral("gpu-2x"),
-        QStringLiteral("gpu-smooth"),
     };
-    const QString clean = valid.contains(mode) ? mode : QStringLiteral("off");
+    const QString clean = valid.contains(mode) ? mode : QStringLiteral("tscale-oversample");
     if (m_frameGenMode == clean) return;
     m_frameGenMode = clean;
     save();
@@ -304,10 +302,12 @@ bool AppConfig::load()
         QStringLiteral("tscale-oversample"),
         QStringLiteral("tscale-linear"),
         QStringLiteral("tscale-catmull"),
-        QStringLiteral("gpu-2x"),
-        QStringLiteral("gpu-smooth"),
     };
-    m_frameGenMode = validFg.contains(fg) ? fg : defaultFrameGen;
+    if (fg == QStringLiteral("gpu-2x") || fg == QStringLiteral("gpu-smooth")) {
+        m_frameGenMode = QStringLiteral("tscale-oversample");
+    } else {
+        m_frameGenMode = validFg.contains(fg) ? fg : defaultFrameGen;
+    }
     return true;
 }
 

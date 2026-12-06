@@ -1,6 +1,7 @@
 #pragma once
 
 #include <MpvAbstractItem>
+#include <QElapsedTimer>
 #include <QMetaObject>
 #include <QString>
 #include <QStringList>
@@ -153,6 +154,11 @@ private:
     QString m_pendingExtSubTitle;
     QString m_pendingExtSubLang;
     bool m_pendingStartPaused = false;
+    double m_resumeSeekTarget = 0.0;
+    bool m_resumeSeekPending = false;
+    bool m_resumeSeekReissued = false;
+    double m_mpvReportedPos = 0.0;
+    QElapsedTimer m_resumeGuardTimer;
 
     QVariantList m_audioTracks;
     QVariantList m_subtitleTracks;

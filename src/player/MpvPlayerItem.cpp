@@ -112,7 +112,16 @@ void MpvPlayerItem::loadMedia(const QString &url,
 
     m_eofSignaled = false;
     m_mediaLoaded = false;
-    m_position = startSeconds > 0.0 ? startSeconds : 0.0;
+    m_resumeSeekTarget = (startSeconds > 0.5) ? startSeconds : 0.0;
+    m_resumeSeekPending = (m_resumeSeekTarget > 0.5);
+    m_resumeSeekReissued = false;
+    m_mpvReportedPos = 0.0;
+    if (m_resumeSeekPending) {
+        m_resumeGuardTimer.start();
+    } else {
+        m_resumeGuardTimer.invalidate();
+    }
+    m_position = m_resumeSeekTarget;
     m_duration = 0.0;
     m_videoHeight = 0;
     m_containerFps = 0.0;
@@ -120,7 +129,9 @@ void MpvPlayerItem::loadMedia(const QString &url,
     Q_EMIT positionChanged();
     Q_EMIT durationChanged();
 
-    setProperty(QStringLiteral("start"), startSeconds > 0.5 ? startSeconds : 0.0);
+    setProperty(QStringLiteral("start"), m_resumeSeekTarget > 0.5
+                                            ? QVariant(QString::number(m_resumeSeekTarget, 'f', 1))
+                                            : QVariant(QStringLiteral("none")));
     setProperty(QStringLiteral("aid"), aid > 0 ? QVariant(aid) : QVariant(QStringLiteral("auto")));
     setProperty(QStringLiteral("sid"), sid > 0 ? QVariant(sid) : QVariant(QStringLiteral("no")));
     setSubDelay(0.0);
@@ -134,6 +145,9 @@ void MpvPlayerItem::stopMedia()
 {
     m_pendingUrl.clear();
     m_pendingExtSubPath.clear();
+    m_resumeSeekPending = false;
+    m_resumeSeekTarget = 0.0;
+    m_resumeSeekReissued = false;
     m_mediaLoaded = false;
     m_videoHeight = 0;
     m_containerFps = 0.0;
@@ -160,6 +174,7 @@ void MpvPlayerItem::setPaused(bool pause)
 void MpvPlayerItem::seekAbsolute(double seconds)
 {
     if (!m_ready) return;
+    m_resumeSeekPending = false;
     m_eofSignaled = false;
     command(QStringList{QStringLiteral("seek"), QString::number(qMax(0.0, seconds), 'f', 3), QStringLiteral("absolute")});
 }
@@ -167,6 +182,7 @@ void MpvPlayerItem::seekAbsolute(double seconds)
 void MpvPlayerItem::seekRelative(double deltaSeconds)
 {
     if (!m_ready) return;
+    m_resumeSeekPending = false;
     m_eofSignaled = false;
     command(QStringList{QStringLiteral("seek"), QString::number(deltaSeconds, 'f', 3), QStringLiteral("relative")});
 }
@@ -234,8 +250,6 @@ void MpvPlayerItem::setFrameGenMode(const QString &mode)
         QStringLiteral("tscale-oversample"),
         QStringLiteral("tscale-linear"),
         QStringLiteral("tscale-catmull"),
-        QStringLiteral("gpu-2x"),
-        QStringLiteral("gpu-smooth"),
     };
     const QString norm = kValidModes.contains(mode) ? mode : QStringLiteral("off");
     if (m_frameGenMode == norm && m_ready) return;
@@ -430,6 +444,7 @@ void MpvPlayerItem::applyInterpolationSettings()
         setProperty(QStringLiteral("display-fps-override"), 0);
         setProperty(QStringLiteral("video-sync"), QStringLiteral("audio"));
         setProperty(QStringLiteral("interpolation"), false);
+        setProperty(QStringLiteral("tscale"), QStringLiteral("oversample"));
     }
 #else
     if (m_displayResample) {
@@ -610,6 +625,10 @@ void MpvPlayerItem::onFileLoaded()
     m_eofSignaled = false;
     Q_EMIT mediaLoadedChanged();
 
+    if (m_resumeSeekPending && m_resumeSeekTarget > 0.5 && m_mpvReportedPos < m_resumeSeekTarget - 5.0) {
+        command(QStringList{QStringLiteral("seek"), QString::number(m_resumeSeekTarget, 'f', 3), QStringLiteral("absolute")});
+    }
+
     if (!m_pendingExtSubPath.isEmpty()) {
         const QString path = m_pendingExtSubPath;
         const QString title = m_pendingExtSubTitle;
@@ -635,6 +654,20 @@ void MpvPlayerItem::onPropertyChanged(const QString &property, const QVariant &v
 {
     if (property == QStringLiteral("time-pos")) {
         const double v = value.toDouble();
+        m_mpvReportedPos = v;
+        if (m_resumeSeekPending) {
+            if (v >= m_resumeSeekTarget - 15.0) {
+                m_resumeSeekPending = false;
+            } else if (m_resumeGuardTimer.isValid() && m_resumeGuardTimer.elapsed() > 4000) {
+                m_resumeSeekPending = false;
+            } else {
+                if (m_mediaLoaded && !m_resumeSeekReissued && m_resumeGuardTimer.isValid() && m_resumeGuardTimer.elapsed() > 250) {
+                    m_resumeSeekReissued = true;
+                    command(QStringList{QStringLiteral("seek"), QString::number(m_resumeSeekTarget, 'f', 3), QStringLiteral("absolute")});
+                }
+                return;
+            }
+        }
         if (!qFuzzyCompare(m_position + 1.0, v + 1.0)) {
             m_position = v;
             Q_EMIT positionChanged();
