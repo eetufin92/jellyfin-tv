@@ -325,7 +325,8 @@ void MpvPlayerItem::applyInterpolationSettings()
 #ifdef Q_OS_ANDROID
 QQuickFramebufferObject::Renderer *MpvPlayerItem::createRenderer() const
 {
-    return new AndroidFrameGenRenderer(const_cast<MpvPlayerItem *>(this), mpvController()->mpv());
+    auto *self = const_cast<MpvPlayerItem *>(this);
+    return new AndroidFrameGenRenderer(self, self->mpvController()->mpv());
 }
 
 void MpvPlayerItem::onMpvFrameNeedsRender()
