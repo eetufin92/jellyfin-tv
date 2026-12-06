@@ -253,6 +253,13 @@ void MpvPlayerItem::setFrameGenMode(const QString &mode)
     Q_EMIT frameGenModeChanged();
 }
 
+void MpvPlayerItem::tickFrameGen()
+{
+    if (m_mediaLoaded && !m_paused && m_frameGenMode != QStringLiteral("off")) {
+        update();
+    }
+}
+
 void MpvPlayerItem::setPreferredHighRefreshRate(bool enable)
 {
 #ifdef Q_OS_ANDROID

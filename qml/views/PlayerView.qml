@@ -119,6 +119,16 @@ FocusScope {
         onShaderProfileChanged: root.syncDisplayMode()
     }
 
+    FrameAnimation {
+        id: androidFrameGenDriver
+        running: Qt.platform.os === "android"
+                 && root.visible
+                 && mpvPlayer.mediaLoaded
+                 && !mpvPlayer.paused
+                 && AppConfig.frameGenMode !== "off"
+        onTriggered: mpvPlayer.tickFrameGen()
+    }
+
     // Key handler when OSD is hidden
     FocusScope {
         id: playerKeyCatcher

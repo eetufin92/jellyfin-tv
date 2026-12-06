@@ -83,6 +83,7 @@ public:
     Q_INVOKABLE void setPlaybackSpeed(double speed);
     Q_INVOKABLE void setPanscan(double panscan);
     Q_INVOKABLE void setFrameGenMode(const QString &mode);
+    Q_INVOKABLE void tickFrameGen();
 
 Q_SIGNALS:
     void positionChanged();

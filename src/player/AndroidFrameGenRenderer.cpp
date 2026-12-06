@@ -583,9 +583,11 @@ void AndroidFrameGenRenderer::renderPassthrough(QOpenGLFramebufferObject *target
         0,
     };
     int flipY = 0;
+    int blockForTarget = 0;
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
         {MPV_RENDER_PARAM_FLIP_Y, &flipY},
+        {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &blockForTarget},
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
     mpv_render_context_render(m_mpvGl, params);
