@@ -258,6 +258,7 @@ void WinAiRenderer::workerLoop()
             std::vector<uint8_t> upOut;
             int outW = srcW, outH = srcH;
             if (upEngine.runUpscale(latest.rgba.data(), srcW, srcH, upOut, outW, outH, &err)) {
+                group.gpuMs += upEngine.lastRunMs();
                 group.width = outW;
                 group.height = outH;
                 group.frames.push_back(std::move(upOut));
@@ -273,6 +274,7 @@ void WinAiRenderer::workerLoop()
                     std::vector<uint8_t> upOut;
                     int outW = srcW, outH = srcH;
                     if (upEngine.runUpscale(latest.rgba.data(), srcW, srcH, upOut, outW, outH, &err)) {
+                        group.gpuMs += upEngine.lastRunMs();
                         group.width = outW;
                         group.height = outH;
                         group.frames.push_back(std::move(upOut));
@@ -308,6 +310,7 @@ void WinAiRenderer::workerLoop()
                                                   srcW, srcH, t, mid, &err);
                         }
                         if (ok && !mid.empty()) {
+                            group.gpuMs += fgEngine.lastRunMs();
                             stageFrames.push_back(std::move(mid));
                         } else if (!err.isEmpty()) {
                             std::lock_guard<std::mutex> olk(m_outMu);
@@ -321,6 +324,7 @@ void WinAiRenderer::workerLoop()
                         std::vector<uint8_t> upOut;
                         int outW = srcW, outH = srcH;
                         if (upEngine.runUpscale(sf.data(), srcW, srcH, upOut, outW, outH, &err)) {
+                            group.gpuMs += upEngine.lastRunMs();
                             group.width = outW;
                             group.height = outH;
                             group.frames.push_back(std::move(upOut));
@@ -343,6 +347,7 @@ void WinAiRenderer::workerLoop()
         {
             std::lock_guard<std::mutex> olk(m_outMu);
             m_lastInfMs = group.infMs;
+            m_lastGpuMs = group.gpuMs;
             m_latestGroup = std::move(group);
         }
         if (m_item) {
@@ -552,11 +557,13 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
     QString errCopy;
     QString tagCopy;
     double infMs = 0.0;
+    double gpuMs = 0.0;
     {
         std::lock_guard<std::mutex> olk(m_outMu);
         errCopy = m_workerError;
         tagCopy = m_workerBackend;
         infMs = m_lastInfMs;
+        gpuMs = m_lastGpuMs;
     }
 
     QStringList parts;
@@ -566,7 +573,8 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
     if (!m_upModel.isEmpty()) {
         parts.append(QFileInfo(m_upModel).completeBaseName());
     }
-    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7 (mpv %8, tick %9) | %10ms")
+    const int hzRounded = qRound(m_displayHz);
+    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7/%8Hz (mpv %9, tick %10) | %11ms (GPU %12ms)")
                           .arg(tagCopy.isEmpty() ? QStringLiteral("DML") : tagCopy,
                                parts.join(QStringLiteral(" + ")))
                           .arg(srcW)
@@ -574,9 +582,11 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
                           .arg(outW)
                           .arg(outH)
                           .arg(outFps)
+                          .arg(hzRounded)
                           .arg(mpvFps)
                           .arg(tickFps)
-                          .arg(infMs, 0, 'f', 1);
+                          .arg(infMs, 0, 'f', 1)
+                          .arg(gpuMs, 0, 'f', 1);
     if (!errCopy.isEmpty()) {
         summary += QStringLiteral(" | ERR: %1").arg(errCopy.left(70));
     }
@@ -601,6 +611,8 @@ void WinAiRenderer::synchronize(QQuickFramebufferObject *item)
     m_fgModel = pItem->aiFrameGenModel();
     m_fgMult = pItem->aiFrameGenMultiplier();
     m_upModel = pItem->aiUpscaleModel();
+    pItem->refreshDisplayHz();
+    m_displayHz = pItem->displayRefreshHz();
 
     const bool aiWanted = !m_fgModel.isEmpty() || !m_upModel.isEmpty();
     pItem->setFrameGenLoopActive(aiWanted && m_mediaLoaded && !m_paused);

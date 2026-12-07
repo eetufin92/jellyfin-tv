@@ -117,6 +117,7 @@ FocusScope {
         onMediaLoadedChanged: root.syncDisplayMode()
         onVideoParamsChanged: root.syncDisplayMode()
         onShaderProfileChanged: root.syncDisplayMode()
+        onAiConfigChanged: root.syncDisplayMode()
     }
 
     FrameAnimation {

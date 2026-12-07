@@ -399,7 +399,10 @@ void DisplayModeController::queryOutputsAndEvaluate()
         return;
     }
 
-    const QString target = chooseModeForMedia(m_config ? m_config->displayModePolicy() : QStringLiteral("off"),
+    const QString effectivePolicy = (m_config && !m_config->aiFrameGenModel().isEmpty())
+                                      ? QStringLiteral("off")
+                                      : (m_config ? m_config->displayModePolicy() : QStringLiteral("off"));
+    const QString target = chooseModeForMedia(effectivePolicy,
                                                 m_fps,
                                                 m_videoHeight,
                                                 m_shaderActive,
@@ -500,7 +503,10 @@ void DisplayModeController::probeWindowsModesAndEvaluate()
         return;
     }
 
-    const QString target = chooseModeForMedia(m_config ? m_config->displayModePolicy() : QStringLiteral("off"),
+    const QString effectivePolicy = (m_config && !m_config->aiFrameGenModel().isEmpty())
+                                      ? QStringLiteral("off")
+                                      : (m_config ? m_config->displayModePolicy() : QStringLiteral("off"));
+    const QString target = chooseModeForMedia(effectivePolicy,
                                                 m_fps,
                                                 m_videoHeight,
                                                 m_shaderActive,

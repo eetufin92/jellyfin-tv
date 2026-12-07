@@ -64,6 +64,7 @@ public:
     QString winAiStats() const { return m_winAiStats; }
 
     void setFrameGenLoopActive(bool active) { m_frameGenLoopActive.store(active, std::memory_order_release); }
+    void refreshDisplayHz();
 #if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
     Renderer *createRenderer() const override;
     void onMpvFrameNeedsRender();
@@ -138,7 +139,6 @@ private:
     QStringList shaderFilesForProfile(const QString &profile) const;
     void applyShaders();
     void applyInterpolationSettings();
-    void refreshDisplayHz();
     void setPreferredHighRefreshRate(bool enable);
     void ensureFrameSwappedConnection(QQuickWindow *win);
     void rebuildTrackLists(const QVariantList &rawTracks);

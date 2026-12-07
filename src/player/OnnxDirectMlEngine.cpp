@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 
 #include <onnxruntime_c_api.h>
@@ -19,8 +20,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <mutex>
-#include <thread>
 
 namespace {
 
@@ -140,30 +139,6 @@ QString consumeOrtStatus(const OrtApi *api, OrtStatus *st)
     return out;
 }
 
-template <typename Fn>
-void parallelForRows(int totalRows, Fn &&fn)
-{
-    if (totalRows <= 0) return;
-    const int nThreads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 4);
-    if (nThreads <= 1 || totalRows < 256) {
-        fn(0, totalRows);
-        return;
-    }
-    std::thread workers[3];
-    const int step = (totalRows + nThreads - 1) / nThreads;
-    int spawned = 0;
-    for (int t = 1; t < nThreads; ++t) {
-        const int y0 = t * step;
-        if (y0 >= totalRows) break;
-        const int y1 = std::min(totalRows, y0 + step);
-        workers[spawned++] = std::thread([&fn, y0, y1]() { fn(y0, y1); });
-    }
-    fn(0, std::min(totalRows, step));
-    for (int i = 0; i < spawned; ++i) {
-        workers[i].join();
-    }
-}
-
 } // namespace
 
 OnnxDirectMlEngine::OnnxDirectMlEngine() = default;
@@ -171,6 +146,96 @@ OnnxDirectMlEngine::OnnxDirectMlEngine() = default;
 OnnxDirectMlEngine::~OnnxDirectMlEngine()
 {
     unload();
+    stopPool();
+}
+
+void OnnxDirectMlEngine::ensurePoolStarted()
+{
+    if (!m_poolWorkers.empty()) return;
+    const int nThreads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 4);
+    const int workerCount = std::max(0, nThreads - 1);
+    m_poolStop = false;
+    for (int i = 0; i < workerCount; ++i) {
+        const int tid = i + 1;
+        m_poolWorkers.emplace_back([this, tid]() {
+            uint64_t seenGen = 0;
+            while (true) {
+                const std::function<void(int, int)> *fn = nullptr;
+                int y0 = 0, y1 = 0;
+                {
+                    std::unique_lock<std::mutex> lk(m_poolMu);
+                    m_poolCv.wait(lk, [&]() {
+                        return m_poolStop || m_poolGen != seenGen;
+                    });
+                    if (m_poolStop) break;
+                    seenGen = m_poolGen;
+                    if (tid < m_poolActiveThreads && m_poolFn) {
+                        const int step = (m_poolTotalRows + m_poolActiveThreads - 1) / m_poolActiveThreads;
+                        y0 = tid * step;
+                        y1 = std::min(m_poolTotalRows, y0 + step);
+                        fn = m_poolFn;
+                    }
+                }
+                if (fn && y0 < y1) {
+                    (*fn)(y0, y1);
+                }
+                {
+                    std::lock_guard<std::mutex> lk(m_poolMu);
+                    if (--m_poolRemaining == 0) {
+                        m_poolDoneCv.notify_one();
+                    }
+                }
+            }
+        });
+    }
+}
+
+void OnnxDirectMlEngine::stopPool()
+{
+    if (m_poolWorkers.empty()) return;
+    {
+        std::lock_guard<std::mutex> lk(m_poolMu);
+        m_poolStop = true;
+    }
+    m_poolCv.notify_all();
+    for (auto &w : m_poolWorkers) {
+        if (w.joinable()) w.join();
+    }
+    m_poolWorkers.clear();
+}
+
+void OnnxDirectMlEngine::parallelForRows(int totalRows, const std::function<void(int, int)> &fn)
+{
+    if (totalRows <= 0) return;
+    if (totalRows < 256) {
+        fn(0, totalRows);
+        return;
+    }
+    ensurePoolStarted();
+    const int nThreads = static_cast<int>(m_poolWorkers.size()) + 1;
+    if (nThreads <= 1) {
+        fn(0, totalRows);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(m_poolMu);
+        m_poolFn = &fn;
+        m_poolTotalRows = totalRows;
+        m_poolActiveThreads = nThreads;
+        m_poolRemaining = static_cast<int>(m_poolWorkers.size());
+        ++m_poolGen;
+    }
+    m_poolCv.notify_all();
+
+    const int step = (totalRows + nThreads - 1) / nThreads;
+    fn(0, std::min(totalRows, step));
+
+    {
+        std::unique_lock<std::mutex> lk(m_poolMu);
+        m_poolDoneCv.wait(lk, [&]() { return m_poolRemaining == 0; });
+        m_poolFn = nullptr;
+    }
 }
 
 bool OnnxDirectMlEngine::isRuntimeAvailable()
@@ -284,9 +349,21 @@ void OnnxDirectMlEngine::unload()
     m_kind = ModelKind::Unknown;
     m_inputChannels = 0;
     m_scaleFactor = 1;
+    m_graphCaptureActive = false;
+    m_drbaHasScale = false;
+    m_drbaScale = 1.0f;
+    m_lastRunMs = 0.0;
 }
 
 bool OnnxDirectMlEngine::loadModel(const QString &modelPath, QString *errOut)
+{
+    if (loadModelInternal(modelPath, true, errOut)) {
+        return true;
+    }
+    return loadModelInternal(modelPath, false, errOut);
+}
+
+bool OnnxDirectMlEngine::loadModelInternal(const QString &modelPath, bool allowGraphCapture, QString *errOut)
 {
     unload();
     if (!ensureRuntimeLoaded(errOut)) {
@@ -308,6 +385,18 @@ bool OnnxDirectMlEngine::loadModel(const QString &modelPath, QString *errOut)
     m_api->SetSessionExecutionMode(opts, ORT_SEQUENTIAL);
     m_api->DisableMemPattern(opts);
     m_api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
+    if (m_api->AddSessionConfigEntry) {
+        OrtStatus *cfgSt = m_api->AddSessionConfigEntry(opts, "session.set_denormal_as_zero", "1");
+        if (cfgSt) consumeOrtStatus(m_api, cfgSt);
+        if (allowGraphCapture) {
+            OrtStatus *gcSt = m_api->AddSessionConfigEntry(opts, "ep.dml.enable_graph_capture", "1");
+            if (gcSt) {
+                consumeOrtStatus(m_api, gcSt);
+            } else {
+                m_graphCaptureActive = true;
+            }
+        }
+    }
 
     bool dmlAttached = false;
     const DmlProviderApi *dmlApi = nullptr;
@@ -463,8 +552,10 @@ bool OnnxDirectMlEngine::loadModel(const QString &modelPath, QString *errOut)
                             : (lowPath.contains(QStringLiteral("lite")) ? 128 : 64);
     } else {
         m_scaleFactor = 1;
+        m_drbaHasScale = lowPath.contains(QStringLiteral("_scale"));
+        m_drbaScale = 1.0f;
         if (lowPath.contains(QStringLiteral("_ap"))) m_padMultiple = 1;
-        else if (lowPath.contains(QStringLiteral("_scale"))) m_padMultiple = 128;
+        else if (m_drbaHasScale) m_padMultiple = 128;
         else m_padMultiple = 64;
     }
 
@@ -493,8 +584,11 @@ bool OnnxDirectMlEngine::runDrba(const uint8_t *f0, const uint8_t *f1, const uin
                                  QString *errOut)
 {
     if (!m_session || m_kind != ModelKind::Drba || !f0 || !f1 || !f2 || !f3) return false;
+    if (m_drbaHasScale && m_drbaScale > 0.6f && static_cast<int64_t>(w) * h >= 1920 * 1080 && m_lastRunMs > 24.0) {
+        m_drbaScale = 0.5f;
+    }
     int outW = 0, outH = 0;
-    return runInferenceInternal({f0, f1, f2, f3}, {timestep, 1.0f}, w, h, outRgba, outW, outH, errOut);
+    return runInferenceInternal({f0, f1, f2, f3}, {timestep, m_drbaScale}, w, h, outRgba, outW, outH, errOut);
 }
 
 bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *> &rgbaFrames,
@@ -519,25 +613,44 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
         if (m_inputFp16) {
             m_inBuf16.resize(totalElems);
             uint16_t *dstBase = m_inBuf16.data();
+            const uint16_t *u8To16 = lut.u8ToFp16;
             size_t chOffset = 0;
+            const uint8_t *prevRgba = nullptr;
             for (const uint8_t *rgba : rgbaFrames) {
                 uint16_t *dstR = dstBase + chOffset * planePixels;
-                uint16_t *dstG = dstR + planePixels;
-                uint16_t *dstB = dstG + planePixels;
-                parallelForRows(padH, [&](int y0, int y1) {
-                    for (int y = y0; y < y1; ++y) {
-                        const int sy = (y < h) ? y : (h - 1);
-                        const uint8_t *srcRow = rgba + static_cast<size_t>(sy) * w * 4;
-                        const size_t rowOff = static_cast<size_t>(y) * padW;
-                        for (int x = 0; x < padW; ++x) {
-                            const int sx = (x < w) ? x : (w - 1);
-                            const uint8_t *px = srcRow + sx * 4;
-                            dstR[rowOff + x] = lut.u8ToFp16[px[0]];
-                            dstG[rowOff + x] = lut.u8ToFp16[px[1]];
-                            dstB[rowOff + x] = lut.u8ToFp16[px[2]];
+                if (rgba == prevRgba && chOffset >= 3) {
+                    std::memcpy(dstR, dstBase + (chOffset - 3) * planePixels, planePixels * 3 * sizeof(uint16_t));
+                } else {
+                    uint16_t *dstG = dstR + planePixels;
+                    uint16_t *dstB = dstG + planePixels;
+                    parallelForRows(padH, [&](int y0, int y1) {
+                        for (int y = y0; y < y1; ++y) {
+                            const int sy = (y < h) ? y : (h - 1);
+                            const uint8_t *srcRow = rgba + static_cast<size_t>(sy) * w * 4;
+                            const size_t rowOff = static_cast<size_t>(y) * padW;
+                            uint16_t *rRow = dstR + rowOff;
+                            uint16_t *gRow = dstG + rowOff;
+                            uint16_t *bRow = dstB + rowOff;
+                            if (padW == w) {
+                                for (int x = 0; x < w; ++x) {
+                                    const uint8_t *px = srcRow + x * 4;
+                                    rRow[x] = u8To16[px[0]];
+                                    gRow[x] = u8To16[px[1]];
+                                    bRow[x] = u8To16[px[2]];
+                                }
+                            } else {
+                                for (int x = 0; x < padW; ++x) {
+                                    const int sx = (x < w) ? x : (w - 1);
+                                    const uint8_t *px = srcRow + sx * 4;
+                                    rRow[x] = u8To16[px[0]];
+                                    gRow[x] = u8To16[px[1]];
+                                    bRow[x] = u8To16[px[2]];
+                                }
+                            }
                         }
-                    }
-                });
+                    });
+                }
+                prevRgba = rgba;
                 chOffset += 3;
             }
             for (float s : scalarChannels) {
@@ -551,25 +664,35 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
         } else {
             m_inBuf32.resize(totalElems);
             float *dstBase = m_inBuf32.data();
+            const float *u8To32 = lut.u8ToF32;
             size_t chOffset = 0;
+            const uint8_t *prevRgba = nullptr;
             for (const uint8_t *rgba : rgbaFrames) {
                 float *dstR = dstBase + chOffset * planePixels;
-                float *dstG = dstR + planePixels;
-                float *dstB = dstG + planePixels;
-                parallelForRows(padH, [&](int y0, int y1) {
-                    for (int y = y0; y < y1; ++y) {
-                        const int sy = (y < h) ? y : (h - 1);
-                        const uint8_t *srcRow = rgba + static_cast<size_t>(sy) * w * 4;
-                        const size_t rowOff = static_cast<size_t>(y) * padW;
-                        for (int x = 0; x < padW; ++x) {
-                            const int sx = (x < w) ? x : (w - 1);
-                            const uint8_t *px = srcRow + sx * 4;
-                            dstR[rowOff + x] = lut.u8ToF32[px[0]];
-                            dstG[rowOff + x] = lut.u8ToF32[px[1]];
-                            dstB[rowOff + x] = lut.u8ToF32[px[2]];
+                if (rgba == prevRgba && chOffset >= 3) {
+                    std::memcpy(dstR, dstBase + (chOffset - 3) * planePixels, planePixels * 3 * sizeof(float));
+                } else {
+                    float *dstG = dstR + planePixels;
+                    float *dstB = dstG + planePixels;
+                    parallelForRows(padH, [&](int y0, int y1) {
+                        for (int y = y0; y < y1; ++y) {
+                            const int sy = (y < h) ? y : (h - 1);
+                            const uint8_t *srcRow = rgba + static_cast<size_t>(sy) * w * 4;
+                            const size_t rowOff = static_cast<size_t>(y) * padW;
+                            float *rRow = dstR + rowOff;
+                            float *gRow = dstG + rowOff;
+                            float *bRow = dstB + rowOff;
+                            for (int x = 0; x < padW; ++x) {
+                                const int sx = (x < w) ? x : (w - 1);
+                                const uint8_t *px = srcRow + sx * 4;
+                                rRow[x] = u8To32[px[0]];
+                                gRow[x] = u8To32[px[1]];
+                                bRow[x] = u8To32[px[2]];
+                            }
                         }
-                    }
-                });
+                    });
+                }
+                prevRgba = rgba;
                 chOffset += 3;
             }
             for (float s : scalarChannels) {
@@ -589,13 +712,17 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
         const char *inNames[1] = {m_inputName.c_str()};
         const char *outNames[1] = {m_outputName.c_str()};
         OrtValue *outTensor = nullptr;
+        QElapsedTimer runTimer;
+        runTimer.start();
         st = m_api->Run(m_session, nullptr, inNames, &inTensor, 1, outNames, 1, &outTensor);
+        const double runMs = static_cast<double>(runTimer.nsecsElapsed()) / 1e6;
         m_api->ReleaseValue(inTensor);
         if (st || !outTensor) {
             if (attemptErr) *attemptErr = consumeOrtStatus(m_api, st);
             if (outTensor) m_api->ReleaseValue(outTensor);
             return false;
         }
+        m_lastRunMs = runMs;
 
         OrtTensorTypeAndShapeInfo *outInfo = nullptr;
         m_api->GetTensorTypeAndShape(outTensor, &outInfo);
@@ -634,15 +761,19 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
             const uint16_t *srcR = static_cast<const uint16_t *>(rawOut);
             const uint16_t *srcG = srcR + outPlane;
             const uint16_t *srcB = srcG + outPlane;
+            const uint8_t *fp16ToU8 = lut.fp16ToU8;
             parallelForRows(outH, [&](int y0, int y1) {
                 for (int y = y0; y < y1; ++y) {
                     const size_t srcOff = static_cast<size_t>(y) * fullOutW;
-                    uint8_t *dstRow = outRgba.data() + static_cast<size_t>(y) * outW * 4;
+                    const uint16_t *rRow = srcR + srcOff;
+                    const uint16_t *gRow = srcG + srcOff;
+                    const uint16_t *bRow = srcB + srcOff;
+                    auto *dst32 = reinterpret_cast<uint32_t *>(outRgba.data() + static_cast<size_t>(y) * outW * 4);
                     for (int x = 0; x < outW; ++x) {
-                        dstRow[x * 4 + 0] = lut.fp16ToU8[srcR[srcOff + x]];
-                        dstRow[x * 4 + 1] = lut.fp16ToU8[srcG[srcOff + x]];
-                        dstRow[x * 4 + 2] = lut.fp16ToU8[srcB[srcOff + x]];
-                        dstRow[x * 4 + 3] = 255;
+                        const uint32_t r = fp16ToU8[rRow[x]];
+                        const uint32_t g = fp16ToU8[gRow[x]];
+                        const uint32_t b = fp16ToU8[bRow[x]];
+                        dst32[x] = 0xFF000000u | (b << 16) | (g << 8) | r;
                     }
                 }
             });
@@ -684,6 +815,27 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
         }
         attemptErr = retryErr;
     }
+
+    // If DML graph capture failed on this dynamic-shape model, reload once without capture.
+    if (m_graphCaptureActive && !m_loadedPath.isEmpty()) {
+        const QString savedPath = m_loadedPath;
+        QString reloadErr;
+        if (loadModelInternal(savedPath, false, &reloadErr)) {
+            if (tryMultiple(m_padMultiple, &attemptErr)) {
+                return true;
+            }
+            for (int cand : fallbacks) {
+                if (cand <= m_padMultiple) continue;
+                QString retryErr;
+                if (tryMultiple(cand, &retryErr)) {
+                    m_padMultiple = cand;
+                    return true;
+                }
+                attemptErr = retryErr;
+            }
+        }
+    }
+
     if (errOut) *errOut = attemptErr;
     return false;
 }

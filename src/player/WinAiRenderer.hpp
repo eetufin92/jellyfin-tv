@@ -62,6 +62,7 @@ private:
         int height = 0;
         double dtMs = 41.67;
         double infMs = 0.0;
+        double gpuMs = 0.0;
         bool sceneCut = false;
         std::vector<std::vector<uint8_t>> frames;
     };
@@ -95,6 +96,7 @@ private:
     int m_videoWidth = 0;
     int m_videoHeight = 0;
     double m_containerFps = 0.0;
+    double m_displayHz = 60.0;
     QString m_fgModel;
     int m_fgMult = 2;
     QString m_upModel;
@@ -146,6 +148,7 @@ private:
     QString m_workerError;
     QString m_workerBackend;
     double m_lastInfMs = 0.0;
+    double m_lastGpuMs = 0.0;
 };
 
 #endif // JELLYFIN_TV_HAS_ONNXRUNTIME

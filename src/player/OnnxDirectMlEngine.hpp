@@ -4,8 +4,12 @@
 
 #ifdef JELLYFIN_TV_HAS_ONNXRUNTIME
 
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct OrtApi;
@@ -42,6 +46,7 @@ public:
     int scaleFactor() const { return m_scaleFactor; }
     QString loadedPath() const { return m_loadedPath; }
     QString backendTag() const { return m_backendTag; }
+    double lastRunMs() const { return m_lastRunMs; }
 
     /// Runs single-frame upscaler/restorer [1, 3, H, W] -> [1, 3, outW, outH].
     bool runUpscale(const uint8_t *srcRgba, int w, int h,
@@ -60,11 +65,15 @@ public:
 
 private:
     bool ensureRuntimeLoaded(QString *errOut);
+    bool loadModelInternal(const QString &modelPath, bool allowGraphCapture, QString *errOut);
     bool runInferenceInternal(const std::vector<const uint8_t *> &rgbaFrames,
                               const std::vector<float> &scalarChannels,
                               int w, int h,
                               std::vector<uint8_t> &outRgba, int &outW, int &outH,
                               QString *errOut);
+    void parallelForRows(int totalRows, const std::function<void(int, int)> &fn);
+    void ensurePoolStarted();
+    void stopPool();
 
     const OrtApi *m_api = nullptr;
     OrtEnv *m_env = nullptr;
@@ -81,11 +90,27 @@ private:
     int m_inputChannels = 0;
     bool m_inputFp16 = false;
     bool m_outputFp16 = false;
+    bool m_graphCaptureActive = false;
+    bool m_drbaHasScale = false;
     int m_scaleFactor = 1;
     int m_padMultiple = 1;
+    float m_drbaScale = 1.0f;
+    double m_lastRunMs = 0.0;
 
     std::vector<uint16_t> m_inBuf16;
     std::vector<float> m_inBuf32;
+
+    // Persistent worker pool for parallel RGBA <-> tensor plane conversion
+    std::vector<std::thread> m_poolWorkers;
+    std::mutex m_poolMu;
+    std::condition_variable m_poolCv;
+    std::condition_variable m_poolDoneCv;
+    bool m_poolStop = false;
+    uint64_t m_poolGen = 0;
+    int m_poolRemaining = 0;
+    int m_poolActiveThreads = 0;
+    int m_poolTotalRows = 0;
+    const std::function<void(int, int)> *m_poolFn = nullptr;
 };
 
 #endif // JELLYFIN_TV_HAS_ONNXRUNTIME
