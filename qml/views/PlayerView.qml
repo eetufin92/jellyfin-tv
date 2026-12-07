@@ -121,11 +121,11 @@ FocusScope {
 
     FrameAnimation {
         id: androidFrameGenDriver
-        running: Qt.platform.os === "android"
-                 && root.visible
+        running: root.visible
                  && mpvPlayer.mediaLoaded
                  && !mpvPlayer.paused
-                 && AppConfig.frameGenMode !== "off"
+                 && ((Qt.platform.os === "android" && AppConfig.frameGenMode !== "off")
+                     || mpvPlayer.winAiActive)
         onTriggered: mpvPlayer.tickFrameGen()
     }
 

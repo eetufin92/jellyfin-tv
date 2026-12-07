@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import JellyfinTV 1.0
 
 FocusScope {
@@ -27,6 +28,15 @@ FocusScope {
     Connections {
         target: Presets
         function onPresetsChanged() { syncModel(false) }
+    }
+    Connections {
+        target: AiModels
+        function onModelsChanged() { syncModel(false) }
+    }
+    FolderDialog {
+        id: aiFolderDialog
+        title: "Select Folder Containing .onnx AI Models (e.g. mpv/vs-plugins/models)"
+        onAccepted: AiModels.setCustomModelsDir(selectedFolder)
     }
     Connections {
         target: Jellyfin
@@ -182,6 +192,50 @@ FocusScope {
             })
         }
 
+        if (AiModels.supported) {
+            rows.push({
+                rowId: "aimodelsdir",
+                libId: "",
+                title: "AI ONNX Models Folder (DirectML)",
+                subtitle: AiModels.activeModelsSummary,
+                value: AppConfig.aiModelsDir ? AppConfig.aiModelsDir : "Default (models/)"
+            })
+            if (AppConfig.aiModelsDir !== "") {
+                rows.push({
+                    rowId: "aimodelsreset",
+                    libId: "",
+                    title: "Reset AI Models Folder",
+                    subtitle: "Use bundled models/ folder next to jellyfin-tv.exe and rescan",
+                    value: "Reset"
+                })
+            }
+            rows.push({
+                rowId: "aiframegen",
+                libId: "",
+                title: "AI Frame Generation (RIFE / DRBA)",
+                subtitle: AiModels.frameGenModels.length > 0
+                              ? "DirectML GPU interpolation using discovered .onnx models (no Python)"
+                              : "No RIFE/DRBA .onnx models found yet in models/ or custom folder",
+                value: AppConfig.aiFrameGenModel ? AiModels.labelForPath(AppConfig.aiFrameGenModel) : "Off"
+            })
+            rows.push({
+                rowId: "aimulti",
+                libId: "",
+                title: "AI Frame Gen Multiplier",
+                subtitle: "2x gives 48fps on 24fps; 3x/4x generates more intermediate frames",
+                value: AppConfig.aiFrameGenMultiplier + "x"
+            })
+            rows.push({
+                rowId: "aiupscale",
+                libId: "",
+                title: "AI Anime Upscaler / Restorer (UAI)",
+                subtitle: AiModels.upscaleModels.length > 0
+                              ? "DirectML single-frame .onnx restoration/upscaling (AnimeJaNai / Ani4Kv2 / etc.)"
+                              : "No upscaler .onnx models found yet in models/ or custom folder",
+                value: AppConfig.aiUpscaleModel ? AiModels.labelForPath(AppConfig.aiUpscaleModel) : "Off"
+            })
+        }
+
         for (var i = 0; i < Jellyfin.views.length; ++i) {
             var v = Jellyfin.views[i]
             var libDef = Presets.libraryDefault(v.id)
@@ -302,6 +356,28 @@ FocusScope {
         } else if (row.rowId === "losslessscaling") {
             var ls = AppConfig.losslessScalingMode
             AppConfig.losslessScalingMode = (ls === "off") ? "borderless" : (ls === "borderless" ? "auto" : "off")
+        } else if (row.rowId === "aimodelsdir") {
+            aiFolderDialog.open()
+        } else if (row.rowId === "aimodelsreset") {
+            AiModels.clearCustomDir()
+            AiModels.rescan()
+        } else if (row.rowId === "aiframegen") {
+            var fgList = [""]
+            for (var fi = 0; fi < AiModels.frameGenModels.length; ++fi) {
+                fgList.push(AiModels.frameGenModels[fi].path)
+            }
+            var curFgIdx = fgList.indexOf(AppConfig.aiFrameGenModel)
+            AppConfig.aiFrameGenModel = fgList[(curFgIdx + 1) % fgList.length]
+        } else if (row.rowId === "aimulti") {
+            var m = AppConfig.aiFrameGenMultiplier
+            AppConfig.aiFrameGenMultiplier = (m === 2) ? 3 : (m === 3 ? 4 : 2)
+        } else if (row.rowId === "aiupscale") {
+            var upList = [""]
+            for (var ui = 0; ui < AiModels.upscaleModels.length; ++ui) {
+                upList.push(AiModels.upscaleModels[ui].path)
+            }
+            var curUpIdx = upList.indexOf(AppConfig.aiUpscaleModel)
+            AppConfig.aiUpscaleModel = upList[(curUpIdx + 1) % upList.length]
         } else if (row.rowId === "libpreset") {
             var nextLib = cyclePresetId(Presets.libraryDefault(row.libId), true)
             Presets.setLibraryDefault(row.libId, nextLib)

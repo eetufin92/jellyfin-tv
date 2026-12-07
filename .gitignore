@@ -1,6 +1,7 @@
 build/
 build-*/
 deps-android/
+deps-win-ort/
 android/assets/
 dist/
 *.tar.gz*

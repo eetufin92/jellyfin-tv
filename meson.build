@@ -10,6 +10,7 @@ project(
 )
 
 qt6 = import('qt6')
+fs = import('fs')
 cpp = meson.get_compiler('cpp')
 
 qt6_deps = dependency('qt6', modules: [
@@ -56,6 +57,16 @@ if host_machine.system() == 'windows'
 endif
 
 inc_src = include_directories('src')
+inc_dirs = [inc_src]
+
+enable_win_ai = (
+  host_machine.system() == 'windows'
+  and host_machine.cpu_family() == 'x86_64'
+  and fs.is_file('deps-win-ort/include/onnxruntime_c_api.h')
+)
+
+extra_qt_deps = []
+extra_cpp_args = ['-DJELLYFIN_TV_SHADER_DIR="' + get_option('prefix') / get_option('datadir') / 'jellyfin-tv/shaders"']
 
 moc_headers = [
   'src/core/AppConfig.hpp',
@@ -65,6 +76,7 @@ moc_headers = [
   'src/player/SegmentMatcher.hpp',
   'src/player/MpvPlayerItem.hpp',
   'src/player/PlaybackController.hpp',
+  'src/system/AiModelManager.hpp',
   'src/system/DisplayModeController.hpp',
   'src/system/LosslessScalingController.hpp',
 ]
@@ -88,9 +100,20 @@ core_sources = [
   'src/player/SegmentMatcher.cpp',
   'src/player/MpvPlayerItem.cpp',
   'src/player/PlaybackController.cpp',
+  'src/system/AiModelManager.cpp',
   'src/system/DisplayModeController.cpp',
   'src/system/LosslessScalingController.cpp',
 ]
+
+if enable_win_ai
+  extra_qt_deps += [dependency('qt6', modules: ['OpenGL'])]
+  inc_dirs += [include_directories('deps-win-ort/include')]
+  extra_cpp_args += ['-DJELLYFIN_TV_HAS_ONNXRUNTIME=1']
+  core_sources += [
+    'src/player/OnnxDirectMlEngine.cpp',
+    'src/player/WinAiRenderer.cpp',
+  ]
+endif
 
 win_res = []
 if host_machine.system() == 'windows'
@@ -104,9 +127,9 @@ endif
 executable(
   'jellyfin-tv',
   ['src/main.cpp'] + core_sources + moc_files + res_files + win_res,
-  include_directories: inc_src,
-  dependencies: [qt6_deps, mpv_dep, mpvqt_dep, threads_dep] + platform_deps,
-  cpp_args: ['-DJELLYFIN_TV_SHADER_DIR="' + get_option('prefix') / get_option('datadir') / 'jellyfin-tv/shaders"'],
+  include_directories: inc_dirs,
+  dependencies: [qt6_deps, mpv_dep, mpvqt_dep, threads_dep] + platform_deps + extra_qt_deps,
+  cpp_args: extra_cpp_args,
   win_subsystem: host_machine.system() == 'windows' ? 'windows' : 'console',
   install: true,
 )

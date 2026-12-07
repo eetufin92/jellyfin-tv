@@ -16,6 +16,7 @@ class MpvPlayerItem : public MpvAbstractItem
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
     Q_PROPERTY(bool mediaLoaded READ mediaLoaded NOTIFY mediaLoadedChanged)
+    Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoParamsChanged)
     Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoParamsChanged)
     Q_PROPERTY(double containerFps READ containerFps NOTIFY videoParamsChanged)
     Q_PROPERTY(int currentAid READ currentAid NOTIFY tracksChanged)
@@ -29,6 +30,11 @@ class MpvPlayerItem : public MpvAbstractItem
     Q_PROPERTY(QString frameGenMode READ frameGenMode WRITE setFrameGenMode NOTIFY frameGenModeChanged)
     Q_PROPERTY(double displayRefreshHz READ displayRefreshHz NOTIFY displayRefreshHzChanged)
     Q_PROPERTY(QString frameGenStats READ frameGenStats NOTIFY frameGenStatsChanged)
+    Q_PROPERTY(QString aiFrameGenModel READ aiFrameGenModel WRITE setAiFrameGenModel NOTIFY aiConfigChanged)
+    Q_PROPERTY(int aiFrameGenMultiplier READ aiFrameGenMultiplier WRITE setAiFrameGenMultiplier NOTIFY aiConfigChanged)
+    Q_PROPERTY(QString aiUpscaleModel READ aiUpscaleModel WRITE setAiUpscaleModel NOTIFY aiConfigChanged)
+    Q_PROPERTY(bool winAiActive READ winAiActive NOTIFY aiConfigChanged)
+    Q_PROPERTY(QString winAiStats READ winAiStats NOTIFY winAiStatsChanged)
 
 public:
     explicit MpvPlayerItem(QQuickItem *parent = nullptr);
@@ -37,6 +43,7 @@ public:
     double duration() const { return m_duration; }
     bool paused() const { return m_paused; }
     bool mediaLoaded() const { return m_mediaLoaded; }
+    int videoWidth() const { return m_videoWidth; }
     int videoHeight() const { return m_videoHeight; }
     double containerFps() const { return m_containerFps; }
     int currentAid() const { return m_currentAid; }
@@ -50,15 +57,23 @@ public:
     QString frameGenMode() const { return m_frameGenMode; }
     double displayRefreshHz() const { return m_displayRefreshHz; }
     QString frameGenStats() const { return m_frameGenStats; }
+    QString aiFrameGenModel() const { return m_aiFrameGenModel; }
+    int aiFrameGenMultiplier() const { return m_aiFrameGenMultiplier; }
+    QString aiUpscaleModel() const { return m_aiUpscaleModel; }
+    bool winAiActive() const { return !m_aiFrameGenModel.isEmpty() || !m_aiUpscaleModel.isEmpty(); }
+    QString winAiStats() const { return m_winAiStats; }
 
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
     Renderer *createRenderer() const override;
     void onMpvFrameNeedsRender();
     void onRendererReady();
+#endif
+#ifdef Q_OS_ANDROID
     void onWindowFrameSwapped();
     void setFrameGenLoopActive(bool active) { m_frameGenLoopActive.store(active, std::memory_order_release); }
 #endif
     void setFrameGenStats(const QString &stats);
+    void setWinAiStats(const QString &stats);
 
     Q_INVOKABLE void loadMedia(const QString &url,
                                double startSeconds,
@@ -84,6 +99,9 @@ public:
     Q_INVOKABLE void setPlaybackSpeed(double speed);
     Q_INVOKABLE void setPanscan(double panscan);
     Q_INVOKABLE void setFrameGenMode(const QString &mode);
+    Q_INVOKABLE void setAiFrameGenModel(const QString &model);
+    Q_INVOKABLE void setAiFrameGenMultiplier(int multiplier);
+    Q_INVOKABLE void setAiUpscaleModel(const QString &model);
     Q_INVOKABLE void tickFrameGen();
 
 Q_SIGNALS:
@@ -100,6 +118,8 @@ Q_SIGNALS:
     void frameGenModeChanged();
     void displayRefreshHzChanged();
     void frameGenStatsChanged();
+    void aiConfigChanged();
+    void winAiStatsChanged();
     void playbackReady();
     void playbackFinished();
 
@@ -130,6 +150,7 @@ private:
     bool m_eofSignaled = false;
     double m_position = 0.0;
     double m_duration = 0.0;
+    int m_videoWidth = 0;
     int m_videoHeight = 0;
     double m_containerFps = 0.0;
     int m_currentAid = 0;
@@ -143,6 +164,10 @@ private:
     QString m_frameGenMode = QStringLiteral("off");
     double m_displayRefreshHz = 60.0;
     QString m_frameGenStats;
+    QString m_aiFrameGenModel;
+    int m_aiFrameGenMultiplier = 2;
+    QString m_aiUpscaleModel;
+    QString m_winAiStats;
     std::atomic<bool> m_frameGenLoopActive{false};
     QMetaObject::Connection m_frameSwappedConn;
 

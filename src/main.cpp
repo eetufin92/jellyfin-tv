@@ -4,6 +4,7 @@
 #include "player/MpvPlayerItem.hpp"
 #include "player/PlaybackController.hpp"
 #include "player/PresetManager.hpp"
+#include "system/AiModelManager.hpp"
 #include "system/DisplayModeController.hpp"
 #include "system/LosslessScalingController.hpp"
 
@@ -169,6 +170,7 @@ int main(int argc, char *argv[])
     PlaybackController playback(&config, &client, &presets);
     DisplayModeController displayMode(&config);
     LosslessScalingController losslessScaling(&config);
+    AiModelManager aiModels(&config);
     QObject::connect(&displayMode, &DisplayModeController::modeSwitched,
                      &playback, &PlaybackController::handleDisplayModeSwitched);
     QObject::connect(&displayMode, &DisplayModeController::modeReadyNoSwitch,
@@ -184,6 +186,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Playback"), &playback);
     engine.rootContext()->setContextProperty(QStringLiteral("DisplayMode"), &displayMode);
     engine.rootContext()->setContextProperty(QStringLiteral("LosslessScaling"), &losslessScaling);
+    engine.rootContext()->setContextProperty(QStringLiteral("AiModels"), &aiModels);
 
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, []() {
         QCoreApplication::exit(1);

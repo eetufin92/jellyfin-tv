@@ -30,6 +30,10 @@ class AppConfig : public QObject
     Q_PROPERTY(bool touchGesturesEnabled READ touchGesturesEnabled WRITE setTouchGesturesEnabled NOTIFY configChanged)
     Q_PROPERTY(QString windowMode READ windowMode WRITE setWindowMode NOTIFY configChanged)
     Q_PROPERTY(QString frameGenMode READ frameGenMode WRITE setFrameGenMode NOTIFY configChanged)
+    Q_PROPERTY(QString aiModelsDir READ aiModelsDir WRITE setAiModelsDir NOTIFY configChanged)
+    Q_PROPERTY(QString aiFrameGenModel READ aiFrameGenModel WRITE setAiFrameGenModel NOTIFY configChanged)
+    Q_PROPERTY(int aiFrameGenMultiplier READ aiFrameGenMultiplier WRITE setAiFrameGenMultiplier NOTIFY configChanged)
+    Q_PROPERTY(QString aiUpscaleModel READ aiUpscaleModel WRITE setAiUpscaleModel NOTIFY configChanged)
 
 public:
     explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
@@ -99,6 +103,18 @@ public:
     QString frameGenMode() const { return m_frameGenMode; }
     void setFrameGenMode(const QString &mode);
 
+    QString aiModelsDir() const { return m_aiModelsDir; }
+    void setAiModelsDir(const QString &dir);
+
+    QString aiFrameGenModel() const { return m_aiFrameGenModel; }
+    void setAiFrameGenModel(const QString &model);
+
+    int aiFrameGenMultiplier() const { return m_aiFrameGenMultiplier; }
+    void setAiFrameGenMultiplier(int multiplier);
+
+    QString aiUpscaleModel() const { return m_aiUpscaleModel; }
+    void setAiUpscaleModel(const QString &model);
+
     bool load();
     bool save() const;
 
@@ -140,4 +156,8 @@ private:
     QString m_losslessScalingMode = QStringLiteral("off");
     bool m_touchGesturesEnabled = true;
     QString m_windowMode = QStringLiteral("fullscreen");
+    QString m_aiModelsDir;
+    QString m_aiFrameGenModel;
+    int m_aiFrameGenMultiplier = 2;
+    QString m_aiUpscaleModel;
 };

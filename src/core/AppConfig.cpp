@@ -230,6 +230,42 @@ void AppConfig::setFrameGenMode(const QString &mode)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setAiModelsDir(const QString &dir)
+{
+    const QString clean = dir.trimmed();
+    if (m_aiModelsDir == clean) return;
+    m_aiModelsDir = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setAiFrameGenModel(const QString &model)
+{
+    const QString clean = model.trimmed();
+    if (m_aiFrameGenModel == clean) return;
+    m_aiFrameGenModel = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setAiFrameGenMultiplier(int multiplier)
+{
+    const int clamped = qBound(2, multiplier, 4);
+    if (m_aiFrameGenMultiplier == clamped) return;
+    m_aiFrameGenMultiplier = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setAiUpscaleModel(const QString &model)
+{
+    const QString clean = model.trimmed();
+    if (m_aiUpscaleModel == clean) return;
+    m_aiUpscaleModel = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
 bool AppConfig::load()
 {
     QFile file(m_configPath);
@@ -308,6 +344,10 @@ bool AppConfig::load()
     } else {
         m_frameGenMode = validFg.contains(fg) ? fg : defaultFrameGen;
     }
+    m_aiModelsDir = obj.value(QStringLiteral("aiModelsDir")).toString();
+    m_aiFrameGenModel = obj.value(QStringLiteral("aiFrameGenModel")).toString();
+    m_aiFrameGenMultiplier = qBound(2, obj.value(QStringLiteral("aiFrameGenMultiplier")).toInt(2), 4);
+    m_aiUpscaleModel = obj.value(QStringLiteral("aiUpscaleModel")).toString();
     return true;
 }
 
@@ -339,6 +379,10 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("touchGesturesEnabled"), m_touchGesturesEnabled);
     obj.insert(QStringLiteral("windowMode"), m_windowMode);
     obj.insert(QStringLiteral("frameGenMode"), m_frameGenMode);
+    obj.insert(QStringLiteral("aiModelsDir"), m_aiModelsDir);
+    obj.insert(QStringLiteral("aiFrameGenModel"), m_aiFrameGenModel);
+    obj.insert(QStringLiteral("aiFrameGenMultiplier"), m_aiFrameGenMultiplier);
+    obj.insert(QStringLiteral("aiUpscaleModel"), m_aiUpscaleModel);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

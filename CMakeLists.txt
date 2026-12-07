@@ -71,6 +71,7 @@ set(APP_HEADERS
   src/player/SegmentMatcher.hpp
   src/player/MpvPlayerItem.hpp
   src/player/PlaybackController.hpp
+  src/system/AiModelManager.hpp
   src/system/DisplayModeController.hpp
   src/system/LosslessScalingController.hpp
 )
@@ -84,6 +85,7 @@ set(APP_SOURCES
   src/player/SegmentMatcher.cpp
   src/player/MpvPlayerItem.cpp
   src/player/PlaybackController.cpp
+  src/system/AiModelManager.cpp
   src/system/DisplayModeController.cpp
   src/system/LosslessScalingController.cpp
 )

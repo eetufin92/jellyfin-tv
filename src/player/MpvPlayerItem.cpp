@@ -18,6 +18,9 @@
 #include "AndroidFrameGenRenderer.hpp"
 #include <QJniEnvironment>
 #include <QJniObject>
+#elif defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
+#include "WinAiRenderer.hpp"
+#include <MpvController>
 #endif
 
 #ifndef JELLYFIN_TV_SHADER_DIR
@@ -73,6 +76,7 @@ void MpvPlayerItem::onMpvReady()
     observeProperty(QStringLiteral("eof-reached"), MPV_FORMAT_FLAG);
     observeProperty(QStringLiteral("aid"), MPV_FORMAT_INT64);
     observeProperty(QStringLiteral("sid"), MPV_FORMAT_INT64);
+    observeProperty(QStringLiteral("video-params/w"), MPV_FORMAT_INT64);
     observeProperty(QStringLiteral("video-params/h"), MPV_FORMAT_INT64);
     observeProperty(QStringLiteral("container-fps"), MPV_FORMAT_DOUBLE);
     observeProperty(QStringLiteral("track-list"), MPV_FORMAT_NODE);
@@ -123,6 +127,7 @@ void MpvPlayerItem::loadMedia(const QString &url,
     }
     m_position = m_resumeSeekTarget;
     m_duration = 0.0;
+    m_videoWidth = 0;
     m_videoHeight = 0;
     m_containerFps = 0.0;
     Q_EMIT mediaLoadedChanged();
@@ -149,6 +154,7 @@ void MpvPlayerItem::stopMedia()
     m_resumeSeekTarget = 0.0;
     m_resumeSeekReissued = false;
     m_mediaLoaded = false;
+    m_videoWidth = 0;
     m_videoHeight = 0;
     m_containerFps = 0.0;
     Q_EMIT mediaLoadedChanged();
@@ -269,9 +275,52 @@ void MpvPlayerItem::setFrameGenMode(const QString &mode)
 
 void MpvPlayerItem::tickFrameGen()
 {
-    if (m_mediaLoaded && !m_paused && m_frameGenMode != QStringLiteral("off")) {
+    if (!m_mediaLoaded || m_paused) return;
+    if (m_frameGenMode != QStringLiteral("off") || winAiActive()) {
         update();
     }
+}
+
+void MpvPlayerItem::setAiFrameGenModel(const QString &model)
+{
+    const QString clean = model.trimmed();
+    if (m_aiFrameGenModel == clean) return;
+    m_aiFrameGenModel = clean;
+    if (!winAiActive()) {
+        setWinAiStats(QString());
+    }
+    applyInterpolationSettings();
+    update();
+    Q_EMIT aiConfigChanged();
+}
+
+void MpvPlayerItem::setAiFrameGenMultiplier(int multiplier)
+{
+    const int clamped = qBound(2, multiplier, 4);
+    if (m_aiFrameGenMultiplier == clamped) return;
+    m_aiFrameGenMultiplier = clamped;
+    update();
+    Q_EMIT aiConfigChanged();
+}
+
+void MpvPlayerItem::setAiUpscaleModel(const QString &model)
+{
+    const QString clean = model.trimmed();
+    if (m_aiUpscaleModel == clean) return;
+    m_aiUpscaleModel = clean;
+    if (!winAiActive()) {
+        setWinAiStats(QString());
+    }
+    applyInterpolationSettings();
+    update();
+    Q_EMIT aiConfigChanged();
+}
+
+void MpvPlayerItem::setWinAiStats(const QString &stats)
+{
+    if (m_winAiStats == stats) return;
+    m_winAiStats = stats;
+    Q_EMIT winAiStatsChanged();
 }
 
 void MpvPlayerItem::setPreferredHighRefreshRate(bool enable)
@@ -447,7 +496,7 @@ void MpvPlayerItem::applyInterpolationSettings()
         setProperty(QStringLiteral("tscale"), QStringLiteral("oversample"));
     }
 #else
-    if (m_displayResample) {
+    if (m_displayResample && !winAiActive()) {
         setProperty(QStringLiteral("video-sync"), QStringLiteral("display-resample"));
         setProperty(QStringLiteral("interpolation"), true);
         setProperty(QStringLiteral("tscale"), QStringLiteral("oversample"));
@@ -458,11 +507,15 @@ void MpvPlayerItem::applyInterpolationSettings()
 #endif
 }
 
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
 QQuickFramebufferObject::Renderer *MpvPlayerItem::createRenderer() const
 {
     auto *self = const_cast<MpvPlayerItem *>(this);
+#ifdef Q_OS_ANDROID
     return new AndroidFrameGenRenderer(self, self->mpvController()->mpv());
+#else
+    return new WinAiRenderer(self, self->mpvController()->mpv());
+#endif
 }
 
 void MpvPlayerItem::onMpvFrameNeedsRender()
@@ -472,10 +525,14 @@ void MpvPlayerItem::onMpvFrameNeedsRender()
 
 void MpvPlayerItem::onRendererReady()
 {
+#ifdef Q_OS_ANDROID
     ensureFrameSwappedConnection(window());
+#endif
     Q_EMIT ready();
 }
+#endif
 
+#ifdef Q_OS_ANDROID
 void MpvPlayerItem::onWindowFrameSwapped()
 {
     if (m_frameGenLoopActive.load(std::memory_order_acquire) && m_mediaLoaded && !m_paused) {
@@ -688,6 +745,12 @@ void MpvPlayerItem::onPropertyChanged(const QString &property, const QVariant &v
         if (value.toBool() && m_mediaLoaded && !m_eofSignaled) {
             m_eofSignaled = true;
             Q_EMIT playbackFinished();
+        }
+    } else if (property == QStringLiteral("video-params/w")) {
+        const int w = value.toInt();
+        if (m_videoWidth != w) {
+            m_videoWidth = w;
+            Q_EMIT videoParamsChanged();
         }
     } else if (property == QStringLiteral("video-params/h")) {
         const int h = value.toInt();

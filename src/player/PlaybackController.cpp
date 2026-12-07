@@ -210,6 +210,9 @@ PlaybackController::PlaybackController(AppConfig *config,
             if (m_player) {
                 m_player->setHdrToneMapping(m_config->hdrToneMapping());
                 m_player->setFrameGenMode(m_config->frameGenMode());
+                m_player->setAiFrameGenModel(m_config->aiFrameGenModel());
+                m_player->setAiFrameGenMultiplier(m_config->aiFrameGenMultiplier());
+                m_player->setAiUpscaleModel(m_config->aiUpscaleModel());
             }
         });
     }
@@ -237,6 +240,9 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
     if (m_config) {
         m_player->setHdrToneMapping(m_config->hdrToneMapping());
         m_player->setFrameGenMode(m_config->frameGenMode());
+        m_player->setAiFrameGenModel(m_config->aiFrameGenModel());
+        m_player->setAiFrameGenMultiplier(m_config->aiFrameGenMultiplier());
+        m_player->setAiUpscaleModel(m_config->aiUpscaleModel());
     }
 
     connect(m_player, &MpvPlayerItem::positionChanged, this, [this]() {
@@ -524,6 +530,9 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
             m_player->setDisplayResample(useResample);
             m_player->setHdrToneMapping(m_config->hdrToneMapping());
             m_player->setFrameGenMode(m_config->frameGenMode());
+            m_player->setAiFrameGenModel(m_config->aiFrameGenModel());
+            m_player->setAiFrameGenMultiplier(m_config->aiFrameGenMultiplier());
+            m_player->setAiUpscaleModel(m_config->aiUpscaleModel());
             m_player->loadMedia(streamUrl, startSeconds, resolved.mpvAid, resolved.mpvSid,
                                 finalPath, resolved.subtitleTitle, resolved.subtitleLang,
                                 resolved.shaderProfile, expectSyncDelay);
@@ -533,6 +542,9 @@ void PlaybackController::startPlaybackSession(const QJsonObject &itemObj,
         m_player->setDisplayResample(useResample);
         m_player->setHdrToneMapping(m_config->hdrToneMapping());
         m_player->setFrameGenMode(m_config->frameGenMode());
+        m_player->setAiFrameGenModel(m_config->aiFrameGenModel());
+        m_player->setAiFrameGenMultiplier(m_config->aiFrameGenMultiplier());
+        m_player->setAiUpscaleModel(m_config->aiUpscaleModel());
         m_player->loadMedia(streamUrl, startSeconds, resolved.mpvAid, resolved.mpvSid,
                             QString(), QString(), QString(), resolved.shaderProfile, expectSyncDelay);
         preloadExternalSubtitles(chosenSource, resolved);

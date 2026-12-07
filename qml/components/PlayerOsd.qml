@@ -59,6 +59,10 @@ FocusScope {
         if (Qt.platform.os === "android") {
             arr.push({ id: "framegen", label: "Motion: " + frameGenShortLabel(AppConfig.frameGenMode) })
         }
+        if (AiModels.supported) {
+            arr.push({ id: "aifg", label: "AI FG: " + (AppConfig.aiFrameGenModel ? (AppConfig.aiFrameGenMultiplier + "x") : "Off") })
+            arr.push({ id: "aiup", label: "AI Scale: " + (AppConfig.aiUpscaleModel ? AiModels.labelForPath(AppConfig.aiUpscaleModel) : "Off") })
+        }
         arr.push({ id: "preset", label: "Preset" })
         arr.push({ id: "autoskip", label: "Auto-Skip: " + (AppConfig.autoSkipIntro ? "ON" : "OFF") })
         arr.push({ id: "sleep", label: Playback.sleepTimerMode === "off" ? "💤 Sleep: Off" : ("💤 " + Playback.sleepTimerLabel) })
@@ -86,6 +90,12 @@ FocusScope {
             openDrawer("chapters")
         } else if (id === "framegen") {
             openDrawer("framegen")
+        } else if (id === "aifg") {
+            AiModels.rescan()
+            openDrawer("aifg")
+        } else if (id === "aiup") {
+            AiModels.rescan()
+            openDrawer("aiup")
         } else if (id === "shader" && playerItem) {
             var cur = playerItem.shaderProfile
             var nxt = cur === "off" ? "anime4k-fast" : (cur === "anime4k-fast" ? "anime4k-hq" : "off")
@@ -163,9 +173,10 @@ FocusScope {
                 elide: Text.ElideRight
             }
             Text {
-                visible: Qt.platform.os === "android" && AppConfig.frameGenMode !== "off" && playerItem && playerItem.frameGenStats !== ""
+                visible: (Qt.platform.os === "android" && AppConfig.frameGenMode !== "off" && playerItem && playerItem.frameGenStats !== "")
+                         || (AiModels.supported && playerItem && playerItem.winAiStats !== "")
                 width: parent.width
-                text: playerItem ? playerItem.frameGenStats : ""
+                text: AiModels.supported ? (playerItem ? playerItem.winAiStats : "") : (playerItem ? playerItem.frameGenStats : "")
                 color: "#38bdf8"
                 font.pixelSize: Theme.px(16)
                 elide: Text.ElideRight
@@ -578,6 +589,27 @@ FocusScope {
                     var fg = fgModes[fi]
                     list.push({ kind: "framegen", mode: fg.mode, label: fg.label, active: AppConfig.frameGenMode === fg.mode })
                 }
+            } else if (root.activeDrawer === "aifg") {
+                list.push({ kind: "aimulti", mult: 2, label: "Multiplier: 2x (48fps on 24fps)", active: AppConfig.aiFrameGenMultiplier === 2 })
+                list.push({ kind: "aimulti", mult: 3, label: "Multiplier: 3x (72fps on 24fps)", active: AppConfig.aiFrameGenMultiplier === 3 })
+                list.push({ kind: "aimulti", mult: 4, label: "Multiplier: 4x (96fps on 24fps)", active: AppConfig.aiFrameGenMultiplier === 4 })
+                list.push({ kind: "aifg", path: "", label: "Off (Disable AI Frame Gen)", active: AppConfig.aiFrameGenModel === "" })
+                for (var af = 0; af < AiModels.frameGenModels.length; ++af) {
+                    var fgm = AiModels.frameGenModels[af]
+                    list.push({ kind: "aifg", path: fgm.path, label: fgm.label + " [" + fgm.kind.toUpperCase() + "]", active: AppConfig.aiFrameGenModel === fgm.path })
+                }
+                if (AiModels.frameGenModels.length === 0) {
+                    list.push({ kind: "noop", label: "No .onnx found — set folder in Settings or copy to models/", active: false })
+                }
+            } else if (root.activeDrawer === "aiup") {
+                list.push({ kind: "aiup", path: "", label: "Off (Disable AI Upscaler)", active: AppConfig.aiUpscaleModel === "" })
+                for (var au = 0; au < AiModels.upscaleModels.length; ++au) {
+                    var upm = AiModels.upscaleModels[au]
+                    list.push({ kind: "aiup", path: upm.path, label: upm.label + " (x" + upm.scaleHint + ")", active: AppConfig.aiUpscaleModel === upm.path })
+                }
+                if (AiModels.upscaleModels.length === 0) {
+                    list.push({ kind: "noop", label: "No .onnx found — set folder in Settings or copy to models/", active: false })
+                }
             }
             return list
         }
@@ -596,6 +628,8 @@ FocusScope {
                     if (root.activeDrawer === "version") return "Media Version"
                     if (root.activeDrawer === "sleep") return "Sleep Timer"
                     if (root.activeDrawer === "framegen") return "Motion Smoothing"
+                    if (root.activeDrawer === "aifg") return "AI Frame Gen (DirectML)"
+                    if (root.activeDrawer === "aiup") return "AI Upscaler / Restorer (DirectML)"
                     return ""
                 }
                 color: Theme.textPrimary
@@ -604,11 +638,18 @@ FocusScope {
             }
 
             Text {
-                visible: root.activeDrawer === "framegen" && playerItem !== null
+                visible: (root.activeDrawer === "framegen" || root.activeDrawer === "aifg" || root.activeDrawer === "aiup") && playerItem !== null
                 width: parent.width
-                text: (playerItem && playerItem.frameGenStats !== "")
-                          ? playerItem.frameGenStats
-                          : ("Display: " + (playerItem ? Math.round(playerItem.displayRefreshHz) : 0) + "Hz")
+                text: {
+                    if (root.activeDrawer === "framegen") {
+                        return (playerItem && playerItem.frameGenStats !== "")
+                                   ? playerItem.frameGenStats
+                                   : ("Display: " + (playerItem ? Math.round(playerItem.displayRefreshHz) : 0) + "Hz")
+                    }
+                    return (playerItem && playerItem.winAiStats !== "")
+                               ? playerItem.winAiStats
+                               : AiModels.activeModelsSummary
+                }
                 color: "#38bdf8"
                 font.pixelSize: Theme.px(16)
                 wrapMode: Text.Wrap
@@ -617,7 +658,7 @@ FocusScope {
             ListView {
                 id: drawerList
                 width: parent.width
-                height: parent.height - Theme.px(root.activeDrawer === "framegen" ? 115 : 70)
+                height: parent.height - Theme.px((root.activeDrawer === "framegen" || root.activeDrawer === "aifg" || root.activeDrawer === "aiup") ? 115 : 70)
                 spacing: Theme.px(12)
                 clip: true
                 model: drawerPanel.drawerItems
@@ -660,6 +701,17 @@ FocusScope {
                         } else if (modelData.kind === "framegen") {
                             AppConfig.frameGenMode = modelData.mode
                             if (playerItem) playerItem.setFrameGenMode(modelData.mode)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "aimulti") {
+                            AppConfig.aiFrameGenMultiplier = modelData.mult
+                            if (playerItem) playerItem.setAiFrameGenMultiplier(modelData.mult)
+                        } else if (modelData.kind === "aifg") {
+                            AppConfig.aiFrameGenModel = modelData.path
+                            if (playerItem) playerItem.setAiFrameGenModel(modelData.path)
+                            root.closeDrawer()
+                        } else if (modelData.kind === "aiup") {
+                            AppConfig.aiUpscaleModel = modelData.path
+                            if (playerItem) playerItem.setAiUpscaleModel(modelData.path)
                             root.closeDrawer()
                         }
                     }

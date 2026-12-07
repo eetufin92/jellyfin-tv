@@ -56,6 +56,41 @@ if [[ ! -f "${PREFIX}/include/MpvQt/MpvAbstractItem" ]]; then
   cmake --install "$MPVQT_SRC/build"
 fi
 
+if [[ "$TARGET_ARCH" == "x86_64" ]]; then
+  ORT_DIR="$ROOT_DIR/deps-win-ort"
+  if [[ ! -f "$ORT_DIR/include/onnxruntime_c_api.h" || ! -f "$ORT_DIR/bin/onnxruntime.dll" || ! -f "$ORT_DIR/bin/DirectML.dll" ]]; then
+    echo "==> Fetching ONNX Runtime DirectML (1.24.4) + DirectML (1.15.4) for win-x64..."
+    mkdir -p "$ORT_DIR/include" "$ORT_DIR/bin"
+    python3 - "$ORT_DIR" <<'PY'
+import io, sys, urllib.request, zipfile
+from pathlib import Path
+
+ort_dir = Path(sys.argv[1])
+inc_dir = ort_dir / "include"
+bin_dir = ort_dir / "bin"
+
+ort_url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg"
+dml_url = "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg"
+
+with zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(ort_url).read())) as zf:
+    for info in zf.infolist():
+        if info.filename.startswith("build/native/include/") and info.filename.endswith(".h"):
+            out = inc_dir / Path(info.filename).name
+            out.write_bytes(zf.read(info))
+        elif info.filename in (
+            "runtimes/win-x64/native/onnxruntime.dll",
+            "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
+        ):
+            out = bin_dir / Path(info.filename).name
+            out.write_bytes(zf.read(info))
+
+with zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(dml_url).read())) as zf:
+    out = bin_dir / "DirectML.dll"
+    out.write_bytes(zf.read("bin/x64-win/DirectML.dll"))
+PY
+  fi
+fi
+
 echo "==> Configuring and building jellyfin-tv..."
 rm -rf build-win build-win-native.ini dist
 MESON_ARGS=(--prefix="$PREFIX_WIN" --buildtype=release)
@@ -75,10 +110,13 @@ QT_QPA_PLATFORM=offscreen meson test -C build-win --print-errorlogs
 
 echo "==> Staging portable bundle..."
 DIST_DIR="$ROOT_DIR/dist/jellyfin-tv"
-mkdir -p "$DIST_DIR/shaders" "$DIST_DIR/portable"
+mkdir -p "$DIST_DIR/shaders" "$DIST_DIR/portable" "$DIST_DIR/models"
 install -m 755 build-win/jellyfin-tv.exe "$DIST_DIR/jellyfin-tv.exe"
 install -m 644 shaders/*.glsl "$DIST_DIR/shaders/"
 install -m 644 LICENSE README.md "$DIST_DIR/"
+if [[ "$TARGET_ARCH" == "x86_64" && -d "$ROOT_DIR/deps-win-ort/bin" ]]; then
+  cp -f "$ROOT_DIR/deps-win-ort/bin/"*.dll "$DIST_DIR/"
+fi
 
 WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || command -v windeployqt)"
 "$WINDEPLOYQT" \
