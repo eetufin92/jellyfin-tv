@@ -116,6 +116,35 @@ install -m 644 shaders/*.glsl "$DIST_DIR/shaders/"
 install -m 644 LICENSE README.md "$DIST_DIR/"
 if [[ "$TARGET_ARCH" == "x86_64" && -d "$ROOT_DIR/deps-win-ort/bin" ]]; then
   cp -f "$ROOT_DIR/deps-win-ort/bin/"*.dll "$DIST_DIR/"
+  python3 - "$DIST_DIR" <<'PY'
+import glob, shutil, struct, sys
+from pathlib import Path
+
+dist_dir = Path(sys.argv[1])
+crt_names = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "concrt140.dll"]
+search_dirs = [
+    *sorted(glob.glob(r"C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT"), reverse=True),
+    *sorted(glob.glob(r"C:\Program Files (x86)\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT"), reverse=True),
+    r"C:\Windows\System32",
+]
+
+def is_pe64(p: Path) -> bool:
+    try:
+        data = p.read_bytes()[:512]
+        if data[:2] != b"MZ": return False
+        off = struct.unpack_from("<I", data, 0x3C)[0]
+        return struct.unpack_from("<H", data, off + 24)[0] == 0x20B
+    except Exception:
+        return False
+
+for name in crt_names:
+    for d in search_dirs:
+        cand = Path(d) / name
+        if cand.is_file() and is_pe64(cand):
+            shutil.copy2(cand, dist_dir / name)
+            print(f"==> Bundled MSVC CRT: {cand}")
+            break
+PY
 fi
 
 WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || command -v windeployqt)"

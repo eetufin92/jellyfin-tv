@@ -165,24 +165,47 @@ bool OnnxDirectMlEngine::ensureRuntimeLoaded(QString *errOut)
     }
 
     const QString dir = appDirNative();
+    const std::wstring wDir = dir.toStdWString();
     const std::wstring ortPath = (dir + QStringLiteral("\\onnxruntime.dll")).toStdWString();
     const std::wstring dmlPath = (dir + QStringLiteral("\\DirectML.dll")).toStdWString();
     const std::wstring sharedPath = (dir + QStringLiteral("\\onnxruntime_providers_shared.dll")).toStdWString();
 
+    auto formatWinErr = [](DWORD code) -> QString {
+        wchar_t *buf = nullptr;
+        const DWORD len = FormatMessageW(
+            FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            reinterpret_cast<LPWSTR>(&buf), 0, nullptr);
+        QString msg = len > 0 && buf ? QString::fromWCharArray(buf, static_cast<int>(len)).simplified() : QString();
+        if (buf) LocalFree(buf);
+        return msg.isEmpty() ? QStringLiteral("err=%1").arg(code) : QStringLiteral("err=%1 (%2)").arg(code).arg(msg);
+    };
+
+    SetDllDirectoryW(wDir.c_str());
+
     if (!g_rt.hDml) {
-        g_rt.hDml = LoadLibraryExW(dmlPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        g_rt.hDml = LoadLibraryExW(dmlPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!g_rt.hDml) g_rt.hDml = LoadLibraryW(dmlPath.c_str());
     }
     if (!g_rt.hShared && QFileInfo::exists(QString::fromStdWString(sharedPath))) {
-        g_rt.hShared = LoadLibraryExW(sharedPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        g_rt.hShared = LoadLibraryExW(sharedPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!g_rt.hShared) g_rt.hShared = LoadLibraryW(sharedPath.c_str());
     }
     if (!g_rt.hOrt) {
-        g_rt.hOrt = LoadLibraryExW(ortPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        g_rt.hOrt = LoadLibraryExW(ortPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!g_rt.hOrt) {
+            const DWORD code = GetLastError();
+            g_rt.hOrt = LoadLibraryW(ortPath.c_str());
+            if (!g_rt.hOrt) {
+                const DWORD code2 = GetLastError();
+                g_rt.initError = QStringLiteral("Failed to load onnxruntime.dll (%1)").arg(formatWinErr(code2 ? code2 : code));
+                SetDllDirectoryW(nullptr);
+                if (errOut) *errOut = g_rt.initError;
+                return false;
+            }
+        }
     }
-    if (!g_rt.hOrt) {
-        g_rt.initError = QStringLiteral("Failed to load onnxruntime.dll");
-        if (errOut) *errOut = g_rt.initError;
-        return false;
-    }
+    SetDllDirectoryW(nullptr);
 
     auto getBase = reinterpret_cast<FnOrtGetApiBase>(GetProcAddress(g_rt.hOrt, "OrtGetApiBase"));
     if (!getBase) {

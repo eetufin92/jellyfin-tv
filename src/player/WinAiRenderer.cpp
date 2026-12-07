@@ -147,6 +147,8 @@ void WinAiRenderer::workerLoop()
 {
     OnnxDirectMlEngine fgEngine;
     OnnxDirectMlEngine upEngine;
+    QString lastFailedFgModel;
+    QString lastFailedUpModel;
     std::deque<CapturedFrame> ring;
 
     while (!m_workerStop.load(std::memory_order_acquire)) {
@@ -164,11 +166,14 @@ void WinAiRenderer::workerLoop()
         QString err;
         if (cap.fgModel.isEmpty()) {
             if (fgEngine.isLoaded()) fgEngine.unload();
-        } else if (fgEngine.loadedPath() != cap.fgModel) {
+            lastFailedFgModel.clear();
+        } else if (fgEngine.loadedPath() != cap.fgModel && lastFailedFgModel != cap.fgModel) {
             if (!fgEngine.loadModel(cap.fgModel, &err)) {
+                lastFailedFgModel = cap.fgModel;
                 std::lock_guard<std::mutex> olk(m_outMu);
                 m_workerError = err;
             } else {
+                lastFailedFgModel.clear();
                 std::lock_guard<std::mutex> olk(m_outMu);
                 m_workerError.clear();
                 m_workerBackend = fgEngine.backendTag();
@@ -177,11 +182,14 @@ void WinAiRenderer::workerLoop()
 
         if (cap.upModel.isEmpty()) {
             if (upEngine.isLoaded()) upEngine.unload();
-        } else if (upEngine.loadedPath() != cap.upModel) {
+            lastFailedUpModel.clear();
+        } else if (upEngine.loadedPath() != cap.upModel && lastFailedUpModel != cap.upModel) {
             if (!upEngine.loadModel(cap.upModel, &err)) {
+                lastFailedUpModel = cap.upModel;
                 std::lock_guard<std::mutex> olk(m_outMu);
                 m_workerError = err;
             } else {
+                lastFailedUpModel.clear();
                 std::lock_guard<std::mutex> olk(m_outMu);
                 m_workerError.clear();
                 m_workerBackend = upEngine.backendTag();
