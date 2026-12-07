@@ -350,8 +350,6 @@ void OnnxDirectMlEngine::unload()
     m_inputChannels = 0;
     m_scaleFactor = 1;
     m_graphCaptureActive = false;
-    m_drbaHasScale = false;
-    m_drbaScale = 1.0f;
     m_lastRunMs = 0.0;
 }
 
@@ -552,10 +550,8 @@ bool OnnxDirectMlEngine::loadModelInternal(const QString &modelPath, bool allowG
                             : (lowPath.contains(QStringLiteral("lite")) ? 128 : 64);
     } else {
         m_scaleFactor = 1;
-        m_drbaHasScale = lowPath.contains(QStringLiteral("_scale"));
-        m_drbaScale = 1.0f;
         if (lowPath.contains(QStringLiteral("_ap"))) m_padMultiple = 1;
-        else if (m_drbaHasScale) m_padMultiple = 128;
+        else if (lowPath.contains(QStringLiteral("_scale"))) m_padMultiple = 128;
         else m_padMultiple = 64;
     }
 
@@ -567,35 +563,42 @@ bool OnnxDirectMlEngine::runUpscale(const uint8_t *srcRgba, int w, int h,
                                     QString *errOut)
 {
     if (!m_session || m_kind != ModelKind::Upscaler || !srcRgba) return false;
-    return runInferenceInternal({srcRgba}, {}, w, h, outRgba, outW, outH, errOut);
-}
-
-bool OnnxDirectMlEngine::runRife(const uint8_t *frameA, const uint8_t *frameB, int w, int h,
-                                 float timestep, std::vector<uint8_t> &outRgba,
-                                 QString *errOut)
-{
-    if (!m_session || m_kind != ModelKind::Rife || !frameA || !frameB) return false;
-    int outW = 0, outH = 0;
-    return runInferenceInternal({frameA, frameB}, {timestep}, w, h, outRgba, outW, outH, errOut);
-}
-
-bool OnnxDirectMlEngine::runDrba(const uint8_t *f0, const uint8_t *f1, const uint8_t *f2, const uint8_t *f3,
-                                 int w, int h, float timestep, std::vector<uint8_t> &outRgba,
-                                 QString *errOut)
-{
-    if (!m_session || m_kind != ModelKind::Drba || !f0 || !f1 || !f2 || !f3) return false;
-    if (m_drbaHasScale && m_drbaScale > 0.6f && static_cast<int64_t>(w) * h >= 1920 * 1080 && m_lastRunMs > 24.0) {
-        m_drbaScale = 0.5f;
+    std::vector<std::vector<uint8_t>> outs;
+    if (!runInferenceBatch({srcRgba}, {}, false, w, h, outs, outW, outH, errOut) || outs.empty()) {
+        return false;
     }
-    int outW = 0, outH = 0;
-    return runInferenceInternal({f0, f1, f2, f3}, {timestep, m_drbaScale}, w, h, outRgba, outW, outH, errOut);
+    outRgba = std::move(outs.front());
+    return true;
 }
 
-bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *> &rgbaFrames,
-                                              const std::vector<float> &scalarChannels,
-                                              int w, int h,
-                                              std::vector<uint8_t> &outRgba, int &outW, int &outH,
-                                              QString *errOut)
+bool OnnxDirectMlEngine::runRifeBatch(const uint8_t *frameA, const uint8_t *frameB, int w, int h,
+                                      const std::vector<float> &timesteps,
+                                      std::vector<std::vector<uint8_t>> &outFrames,
+                                      QString *errOut)
+{
+    if (!m_session || m_kind != ModelKind::Rife || !frameA || !frameB || timesteps.empty()) return false;
+    int outW = 0, outH = 0;
+    return runInferenceBatch({frameA, frameB}, timesteps, false, w, h, outFrames, outW, outH, errOut);
+}
+
+bool OnnxDirectMlEngine::runDrbaBatch(const uint8_t *f0, const uint8_t *f1, const uint8_t *f2, const uint8_t *f3,
+                                      int w, int h, const std::vector<float> &timesteps,
+                                      std::vector<std::vector<uint8_t>> &outFrames,
+                                      QString *errOut)
+{
+    if (!m_session || m_kind != ModelKind::Drba || !f0 || !f1 || !f2 || !f3 || timesteps.empty()) return false;
+    int outW = 0, outH = 0;
+    // vsmlrt DRBAMerge contract: channel 13 is always a constant 1.0 placeholder
+    return runInferenceBatch({f0, f1, f2, f3}, timesteps, true, w, h, outFrames, outW, outH, errOut);
+}
+
+bool OnnxDirectMlEngine::runInferenceBatch(const std::vector<const uint8_t *> &rgbaFrames,
+                                           const std::vector<float> &timesteps,
+                                           bool appendScalePlaceholder,
+                                           int w, int h,
+                                           std::vector<std::vector<uint8_t>> &outFrames,
+                                           int &outW, int &outH,
+                                           QString *errOut)
 {
     if (w <= 0 || h <= 0) return false;
     const ConversionTables &lut = tables();
@@ -607,9 +610,7 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
         const size_t totalElems = static_cast<size_t>(m_inputChannels) * planePixels;
         const int64_t inDims[4] = {1, m_inputChannels, padH, padW};
 
-        OrtValue *inTensor = nullptr;
-        OrtStatus *st = nullptr;
-
+        size_t tChanOffset = rgbaFrames.size() * 3;
         if (m_inputFp16) {
             m_inBuf16.resize(totalElems);
             uint16_t *dstBase = m_inBuf16.data();
@@ -653,14 +654,9 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
                 prevRgba = rgba;
                 chOffset += 3;
             }
-            for (float s : scalarChannels) {
-                const uint16_t hv = floatToHalfBits(s);
-                std::fill_n(dstBase + chOffset * planePixels, planePixels, hv);
-                chOffset += 1;
+            if (appendScalePlaceholder && (tChanOffset + 1) < static_cast<size_t>(m_inputChannels)) {
+                std::fill_n(dstBase + (tChanOffset + 1) * planePixels, planePixels, floatToHalfBits(1.0f));
             }
-            st = m_api->CreateTensorWithDataAsOrtValue(
-                m_memInfo, m_inBuf16.data(), totalElems * sizeof(uint16_t),
-                inDims, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, &inTensor);
         } else {
             m_inBuf32.resize(totalElems);
             float *dstBase = m_inBuf32.data();
@@ -695,107 +691,130 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
                 prevRgba = rgba;
                 chOffset += 3;
             }
-            for (float s : scalarChannels) {
-                std::fill_n(dstBase + chOffset * planePixels, planePixels, s);
-                chOffset += 1;
+            if (appendScalePlaceholder && (tChanOffset + 1) < static_cast<size_t>(m_inputChannels)) {
+                std::fill_n(dstBase + (tChanOffset + 1) * planePixels, planePixels, 1.0f);
             }
-            st = m_api->CreateTensorWithDataAsOrtValue(
-                m_memInfo, m_inBuf32.data(), totalElems * sizeof(float),
-                inDims, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inTensor);
         }
 
-        if (st || !inTensor) {
-            if (attemptErr) *attemptErr = consumeOrtStatus(m_api, st);
-            return false;
-        }
+        const int passCount = timesteps.empty() ? 1 : static_cast<int>(timesteps.size());
+        std::vector<std::vector<uint8_t>> batchOut;
+        batchOut.reserve(passCount);
+        double totalRunMs = 0.0;
 
-        const char *inNames[1] = {m_inputName.c_str()};
-        const char *outNames[1] = {m_outputName.c_str()};
-        OrtValue *outTensor = nullptr;
-        QElapsedTimer runTimer;
-        runTimer.start();
-        st = m_api->Run(m_session, nullptr, inNames, &inTensor, 1, outNames, 1, &outTensor);
-        const double runMs = static_cast<double>(runTimer.nsecsElapsed()) / 1e6;
-        m_api->ReleaseValue(inTensor);
-        if (st || !outTensor) {
-            if (attemptErr) *attemptErr = consumeOrtStatus(m_api, st);
-            if (outTensor) m_api->ReleaseValue(outTensor);
-            return false;
-        }
-        m_lastRunMs = runMs;
-
-        OrtTensorTypeAndShapeInfo *outInfo = nullptr;
-        m_api->GetTensorTypeAndShape(outTensor, &outInfo);
-        int64_t outDims[4] = {1, 3, padH * m_scaleFactor, padW * m_scaleFactor};
-        ONNXTensorElementDataType actualOutType = m_outputFp16
-                                                      ? ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16
-                                                      : ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
-        if (outInfo) {
-            m_api->GetTensorElementType(outInfo, &actualOutType);
-            size_t ndims = 0;
-            m_api->GetDimensionsCount(outInfo, &ndims);
-            if (ndims == 4) {
-                m_api->GetDimensions(outInfo, outDims, 4);
+        for (int p = 0; p < passCount; ++p) {
+            if (!timesteps.empty() && tChanOffset < static_cast<size_t>(m_inputChannels)) {
+                const float tVal = timesteps[p];
+                if (m_inputFp16) {
+                    std::fill_n(m_inBuf16.data() + tChanOffset * planePixels, planePixels, floatToHalfBits(tVal));
+                } else {
+                    std::fill_n(m_inBuf32.data() + tChanOffset * planePixels, planePixels, tVal);
+                }
             }
-            m_api->ReleaseTensorTypeAndShapeInfo(outInfo);
-        }
 
-        const int fullOutH = static_cast<int>(outDims[2]);
-        const int fullOutW = static_cast<int>(outDims[3]);
-        const int actualScale = std::max(1, fullOutW / std::max(1, padW));
-        m_scaleFactor = actualScale;
-        outW = w * actualScale;
-        outH = h * actualScale;
-        const size_t outPlane = static_cast<size_t>(fullOutW) * static_cast<size_t>(fullOutH);
+            OrtValue *inTensor = nullptr;
+            OrtStatus *st = m_inputFp16
+                                ? m_api->CreateTensorWithDataAsOrtValue(
+                                      m_memInfo, m_inBuf16.data(), totalElems * sizeof(uint16_t),
+                                      inDims, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, &inTensor)
+                                : m_api->CreateTensorWithDataAsOrtValue(
+                                      m_memInfo, m_inBuf32.data(), totalElems * sizeof(float),
+                                      inDims, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inTensor);
+            if (st || !inTensor) {
+                if (attemptErr) *attemptErr = consumeOrtStatus(m_api, st);
+                return false;
+            }
 
-        void *rawOut = nullptr;
-        m_api->GetTensorMutableData(outTensor, &rawOut);
-        if (!rawOut || fullOutW < outW || fullOutH < outH) {
+            const char *inNames[1] = {m_inputName.c_str()};
+            const char *outNames[1] = {m_outputName.c_str()};
+            OrtValue *outTensor = nullptr;
+            QElapsedTimer runTimer;
+            runTimer.start();
+            st = m_api->Run(m_session, nullptr, inNames, &inTensor, 1, outNames, 1, &outTensor);
+            totalRunMs += static_cast<double>(runTimer.nsecsElapsed()) / 1e6;
+            m_api->ReleaseValue(inTensor);
+            if (st || !outTensor) {
+                if (attemptErr) *attemptErr = consumeOrtStatus(m_api, st);
+                if (outTensor) m_api->ReleaseValue(outTensor);
+                return false;
+            }
+
+            OrtTensorTypeAndShapeInfo *outInfo = nullptr;
+            m_api->GetTensorTypeAndShape(outTensor, &outInfo);
+            int64_t outDims[4] = {1, 3, padH * m_scaleFactor, padW * m_scaleFactor};
+            ONNXTensorElementDataType actualOutType = m_outputFp16
+                                                          ? ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16
+                                                          : ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+            if (outInfo) {
+                m_api->GetTensorElementType(outInfo, &actualOutType);
+                size_t ndims = 0;
+                m_api->GetDimensionsCount(outInfo, &ndims);
+                if (ndims == 4) {
+                    m_api->GetDimensions(outInfo, outDims, 4);
+                }
+                m_api->ReleaseTensorTypeAndShapeInfo(outInfo);
+            }
+
+            const int fullOutH = static_cast<int>(outDims[2]);
+            const int fullOutW = static_cast<int>(outDims[3]);
+            const int actualScale = std::max(1, fullOutW / std::max(1, padW));
+            m_scaleFactor = actualScale;
+            outW = w * actualScale;
+            outH = h * actualScale;
+            const size_t outPlane = static_cast<size_t>(fullOutW) * static_cast<size_t>(fullOutH);
+
+            void *rawOut = nullptr;
+            m_api->GetTensorMutableData(outTensor, &rawOut);
+            if (!rawOut || fullOutW < outW || fullOutH < outH) {
+                m_api->ReleaseValue(outTensor);
+                if (attemptErr) *attemptErr = QStringLiteral("Invalid output tensor shape");
+                return false;
+            }
+
+            std::vector<uint8_t> outRgba(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4);
+            if (actualOutType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+                const uint16_t *srcR = static_cast<const uint16_t *>(rawOut);
+                const uint16_t *srcG = srcR + outPlane;
+                const uint16_t *srcB = srcG + outPlane;
+                const uint8_t *fp16ToU8 = lut.fp16ToU8;
+                parallelForRows(outH, [&](int y0, int y1) {
+                    for (int y = y0; y < y1; ++y) {
+                        const size_t srcOff = static_cast<size_t>(y) * fullOutW;
+                        const uint16_t *rRow = srcR + srcOff;
+                        const uint16_t *gRow = srcG + srcOff;
+                        const uint16_t *bRow = srcB + srcOff;
+                        auto *dst32 = reinterpret_cast<uint32_t *>(outRgba.data() + static_cast<size_t>(y) * outW * 4);
+                        for (int x = 0; x < outW; ++x) {
+                            const uint32_t r = fp16ToU8[rRow[x]];
+                            const uint32_t g = fp16ToU8[gRow[x]];
+                            const uint32_t b = fp16ToU8[bRow[x]];
+                            dst32[x] = 0xFF000000u | (b << 16) | (g << 8) | r;
+                        }
+                    }
+                });
+            } else {
+                const float *srcR = static_cast<const float *>(rawOut);
+                const float *srcG = srcR + outPlane;
+                const float *srcB = srcG + outPlane;
+                parallelForRows(outH, [&](int y0, int y1) {
+                    for (int y = y0; y < y1; ++y) {
+                        const size_t srcOff = static_cast<size_t>(y) * fullOutW;
+                        uint8_t *dstRow = outRgba.data() + static_cast<size_t>(y) * outW * 4;
+                        for (int x = 0; x < outW; ++x) {
+                            dstRow[x * 4 + 0] = static_cast<uint8_t>(std::lround(std::clamp(srcR[srcOff + x], 0.0f, 1.0f) * 255.0f));
+                            dstRow[x * 4 + 1] = static_cast<uint8_t>(std::lround(std::clamp(srcG[srcOff + x], 0.0f, 1.0f) * 255.0f));
+                            dstRow[x * 4 + 2] = static_cast<uint8_t>(std::lround(std::clamp(srcB[srcOff + x], 0.0f, 1.0f) * 255.0f));
+                            dstRow[x * 4 + 3] = 255;
+                        }
+                    }
+                });
+            }
+
             m_api->ReleaseValue(outTensor);
-            if (attemptErr) *attemptErr = QStringLiteral("Invalid output tensor shape");
-            return false;
+            batchOut.push_back(std::move(outRgba));
         }
 
-        outRgba.resize(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4);
-        if (actualOutType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
-            const uint16_t *srcR = static_cast<const uint16_t *>(rawOut);
-            const uint16_t *srcG = srcR + outPlane;
-            const uint16_t *srcB = srcG + outPlane;
-            const uint8_t *fp16ToU8 = lut.fp16ToU8;
-            parallelForRows(outH, [&](int y0, int y1) {
-                for (int y = y0; y < y1; ++y) {
-                    const size_t srcOff = static_cast<size_t>(y) * fullOutW;
-                    const uint16_t *rRow = srcR + srcOff;
-                    const uint16_t *gRow = srcG + srcOff;
-                    const uint16_t *bRow = srcB + srcOff;
-                    auto *dst32 = reinterpret_cast<uint32_t *>(outRgba.data() + static_cast<size_t>(y) * outW * 4);
-                    for (int x = 0; x < outW; ++x) {
-                        const uint32_t r = fp16ToU8[rRow[x]];
-                        const uint32_t g = fp16ToU8[gRow[x]];
-                        const uint32_t b = fp16ToU8[bRow[x]];
-                        dst32[x] = 0xFF000000u | (b << 16) | (g << 8) | r;
-                    }
-                }
-            });
-        } else {
-            const float *srcR = static_cast<const float *>(rawOut);
-            const float *srcG = srcR + outPlane;
-            const float *srcB = srcG + outPlane;
-            parallelForRows(outH, [&](int y0, int y1) {
-                for (int y = y0; y < y1; ++y) {
-                    const size_t srcOff = static_cast<size_t>(y) * fullOutW;
-                    uint8_t *dstRow = outRgba.data() + static_cast<size_t>(y) * outW * 4;
-                    for (int x = 0; x < outW; ++x) {
-                        dstRow[x * 4 + 0] = static_cast<uint8_t>(std::lround(std::clamp(srcR[srcOff + x], 0.0f, 1.0f) * 255.0f));
-                        dstRow[x * 4 + 1] = static_cast<uint8_t>(std::lround(std::clamp(srcG[srcOff + x], 0.0f, 1.0f) * 255.0f));
-                        dstRow[x * 4 + 2] = static_cast<uint8_t>(std::lround(std::clamp(srcB[srcOff + x], 0.0f, 1.0f) * 255.0f));
-                        dstRow[x * 4 + 3] = 255;
-                    }
-                }
-            });
-        }
-
-        m_api->ReleaseValue(outTensor);
+        m_lastRunMs = totalRunMs;
+        outFrames = std::move(batchOut);
         return true;
     };
 

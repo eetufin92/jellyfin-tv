@@ -285,9 +285,13 @@ void WinAiRenderer::workerLoop()
                     group.frames.push_back(latest.rgba);
                 }
             } else {
-                const CapturedFrame &prevF = ring[ring.size() - 2];
-                const CapturedFrame &currF = ring[ring.size() - 1];
-                const CapturedFrame &prevPrevF = (ring.size() >= 3) ? ring[ring.size() - 3] : prevF;
+                const bool hasLookahead = (ring.size() >= 4 && fgEngine.kind() == OnnxDirectMlEngine::ModelKind::Drba);
+                const CapturedFrame &prevPrevF = hasLookahead
+                                                     ? ring[ring.size() - 4]
+                                                     : ((ring.size() >= 3) ? ring[ring.size() - 3] : ring[ring.size() - 2]);
+                const CapturedFrame &prevF = hasLookahead ? ring[ring.size() - 3] : ring[ring.size() - 2];
+                const CapturedFrame &currF = hasLookahead ? ring[ring.size() - 2] : ring[ring.size() - 1];
+                const CapturedFrame &nextF = ring[ring.size() - 1];
                 const float mad = computeStridedMad(prevF.rgba, currF.rgba, srcW, srcH);
                 const bool isCut = (mad > 0.22f);
                 group.sceneCut = isCut;
@@ -297,25 +301,30 @@ void WinAiRenderer::workerLoop()
 
                 if (!isCut) {
                     const int mult = std::clamp(currF.fgMult, 2, 4);
+                    std::vector<float> ts;
+                    ts.reserve(mult - 1);
                     for (int k = 1; k < mult; ++k) {
-                        const float t = static_cast<float>(k) / static_cast<float>(mult);
-                        std::vector<uint8_t> mid;
-                        bool ok = false;
-                        if (fgEngine.kind() == OnnxDirectMlEngine::ModelKind::Drba) {
-                            ok = fgEngine.runDrba(prevPrevF.rgba.data(), prevF.rgba.data(),
-                                                  currF.rgba.data(), currF.rgba.data(),
-                                                  srcW, srcH, t, mid, &err);
-                        } else {
-                            ok = fgEngine.runRife(prevF.rgba.data(), currF.rgba.data(),
-                                                  srcW, srcH, t, mid, &err);
+                        ts.push_back(static_cast<float>(k) / static_cast<float>(mult));
+                    }
+                    std::vector<std::vector<uint8_t>> mids;
+                    bool ok = false;
+                    if (fgEngine.kind() == OnnxDirectMlEngine::ModelKind::Drba) {
+                        ok = fgEngine.runDrbaBatch(prevPrevF.rgba.data(), prevF.rgba.data(),
+                                                   currF.rgba.data(), nextF.rgba.data(),
+                                                   srcW, srcH, ts, mids, &err);
+                    } else {
+                        ok = fgEngine.runRifeBatch(prevF.rgba.data(), currF.rgba.data(),
+                                                   srcW, srcH, ts, mids, &err);
+                    }
+                    if (ok && !mids.empty()) {
+                        group.gpuMs += fgEngine.lastRunMs();
+                        group.midDiffPct = computeStridedMad(prevF.rgba, mids.front(), srcW, srcH) * 100.0f;
+                        for (auto &m : mids) {
+                            stageFrames.push_back(std::move(m));
                         }
-                        if (ok && !mid.empty()) {
-                            group.gpuMs += fgEngine.lastRunMs();
-                            stageFrames.push_back(std::move(mid));
-                        } else if (!err.isEmpty()) {
-                            std::lock_guard<std::mutex> olk(m_outMu);
-                            m_workerError = err;
-                        }
+                    } else if (!err.isEmpty()) {
+                        std::lock_guard<std::mutex> olk(m_outMu);
+                        m_workerError = err;
                     }
                 }
 
@@ -348,6 +357,7 @@ void WinAiRenderer::workerLoop()
             std::lock_guard<std::mutex> olk(m_outMu);
             m_lastInfMs = group.infMs;
             m_lastGpuMs = group.gpuMs;
+            m_lastMidDiffPct = group.midDiffPct;
             m_latestGroup = std::move(group);
         }
         if (m_item) {
@@ -565,12 +575,14 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
     QString tagCopy;
     double infMs = 0.0;
     double gpuMs = 0.0;
+    float midDiffPct = 0.0f;
     {
         std::lock_guard<std::mutex> olk(m_outMu);
         errCopy = m_workerError;
         tagCopy = m_workerBackend;
         infMs = m_lastInfMs;
         gpuMs = m_lastGpuMs;
+        midDiffPct = m_lastMidDiffPct;
     }
 
     QStringList parts;
@@ -581,7 +593,7 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
         parts.append(QFileInfo(m_upModel).completeBaseName());
     }
     const int hzRounded = qRound(m_displayHz);
-    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7/%8Hz (mpv %9, tick %10, swp %11, r %12/g %13ms) | %14ms (GPU %15ms)")
+    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7/%8Hz (mpv %9, tick %10, swp %11, r %12/g %13ms) | %14ms (GPU %15ms, diff %16%)")
                           .arg(tagCopy.isEmpty() ? QStringLiteral("DML") : tagCopy,
                                parts.join(QStringLiteral(" + ")))
                           .arg(srcW)
@@ -596,7 +608,8 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
                           .arg(avgRendMs, 0, 'f', 1)
                           .arg(avgGapMs, 0, 'f', 1)
                           .arg(infMs, 0, 'f', 1)
-                          .arg(gpuMs, 0, 'f', 1);
+                          .arg(gpuMs, 0, 'f', 1)
+                          .arg(midDiffPct, 0, 'f', 1);
     if (!errCopy.isEmpty()) {
         summary += QStringLiteral(" | ERR: %1").arg(errCopy.left(70));
     }

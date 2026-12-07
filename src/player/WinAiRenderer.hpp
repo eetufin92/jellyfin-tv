@@ -63,6 +63,7 @@ private:
         double dtMs = 41.67;
         double infMs = 0.0;
         double gpuMs = 0.0;
+        float midDiffPct = 0.0f;
         bool sceneCut = false;
         std::vector<std::vector<uint8_t>> frames;
     };
@@ -154,6 +155,7 @@ private:
     QString m_workerBackend;
     double m_lastInfMs = 0.0;
     double m_lastGpuMs = 0.0;
+    float m_lastMidDiffPct = 0.0f;
 };
 
 #endif // JELLYFIN_TV_HAS_ONNXRUNTIME

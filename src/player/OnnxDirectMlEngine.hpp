@@ -53,24 +53,28 @@ public:
                     std::vector<uint8_t> &outRgba, int &outW, int &outH,
                     QString *errOut = nullptr);
 
-    /// Runs RIFE frame interpolation [1, 7, H, W] for timestep in (0, 1).
-    bool runRife(const uint8_t *frameA, const uint8_t *frameB, int w, int h,
-                 float timestep, std::vector<uint8_t> &outRgba,
-                 QString *errOut = nullptr);
+    /// Runs RIFE frame interpolation [1, 7, H, W] for one or more timesteps in (0, 1).
+    bool runRifeBatch(const uint8_t *frameA, const uint8_t *frameB, int w, int h,
+                      const std::vector<float> &timesteps,
+                      std::vector<std::vector<uint8_t>> &outFrames,
+                      QString *errOut = nullptr);
 
-    /// Runs distilDRBA frame interpolation [1, 14, H, W] between f1 and f2.
-    bool runDrba(const uint8_t *f0, const uint8_t *f1, const uint8_t *f2, const uint8_t *f3,
-                 int w, int h, float timestep, std::vector<uint8_t> &outRgba,
-                 QString *errOut = nullptr);
+    /// Runs distilDRBA frame interpolation [1, 14, H, W] for one or more timesteps in (0, 1).
+    bool runDrbaBatch(const uint8_t *f0, const uint8_t *f1, const uint8_t *f2, const uint8_t *f3,
+                      int w, int h, const std::vector<float> &timesteps,
+                      std::vector<std::vector<uint8_t>> &outFrames,
+                      QString *errOut = nullptr);
 
 private:
     bool ensureRuntimeLoaded(QString *errOut);
     bool loadModelInternal(const QString &modelPath, bool allowGraphCapture, QString *errOut);
-    bool runInferenceInternal(const std::vector<const uint8_t *> &rgbaFrames,
-                              const std::vector<float> &scalarChannels,
-                              int w, int h,
-                              std::vector<uint8_t> &outRgba, int &outW, int &outH,
-                              QString *errOut);
+    bool runInferenceBatch(const std::vector<const uint8_t *> &rgbaFrames,
+                           const std::vector<float> &timesteps,
+                           bool appendScalePlaceholder,
+                           int w, int h,
+                           std::vector<std::vector<uint8_t>> &outFrames,
+                           int &outW, int &outH,
+                           QString *errOut);
     void parallelForRows(int totalRows, const std::function<void(int, int)> &fn);
     void ensurePoolStarted();
     void stopPool();
@@ -91,10 +95,8 @@ private:
     bool m_inputFp16 = false;
     bool m_outputFp16 = false;
     bool m_graphCaptureActive = false;
-    bool m_drbaHasScale = false;
     int m_scaleFactor = 1;
     int m_padMultiple = 1;
-    float m_drbaScale = 1.0f;
     double m_lastRunMs = 0.0;
 
     std::vector<uint16_t> m_inBuf16;
