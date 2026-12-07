@@ -275,6 +275,7 @@ void MpvPlayerItem::setFrameGenMode(const QString &mode)
 
 void MpvPlayerItem::tickFrameGen()
 {
+    m_tickCounter.fetch_add(1, std::memory_order_relaxed);
     if (!m_mediaLoaded || m_paused) return;
     if (m_frameGenMode != QStringLiteral("off") || winAiActive()) {
         update();
@@ -288,6 +289,9 @@ void MpvPlayerItem::setAiFrameGenModel(const QString &model)
     m_aiFrameGenModel = clean;
     if (!winAiActive()) {
         setWinAiStats(QString());
+        setFrameGenLoopActive(false);
+    } else {
+        ensureFrameSwappedConnection(window());
     }
     applyInterpolationSettings();
     update();
@@ -310,6 +314,9 @@ void MpvPlayerItem::setAiUpscaleModel(const QString &model)
     m_aiUpscaleModel = clean;
     if (!winAiActive()) {
         setWinAiStats(QString());
+        setFrameGenLoopActive(false);
+    } else {
+        ensureFrameSwappedConnection(window());
     }
     applyInterpolationSettings();
     update();
@@ -410,7 +417,7 @@ void MpvPlayerItem::ensureFrameSwappedConnection(QQuickWindow *win)
         }
         return;
     }
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
     if (!m_frameSwappedConn) {
         m_frameSwappedConn = connect(win, &QQuickWindow::frameSwapped,
                                      this, &MpvPlayerItem::onWindowFrameSwapped,
@@ -532,7 +539,7 @@ void MpvPlayerItem::onRendererReady()
 }
 #endif
 
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
 void MpvPlayerItem::onWindowFrameSwapped()
 {
     if (m_frameGenLoopActive.load(std::memory_order_acquire) && m_mediaLoaded && !m_paused) {

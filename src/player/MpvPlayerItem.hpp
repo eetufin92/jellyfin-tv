@@ -67,10 +67,9 @@ public:
     Renderer *createRenderer() const override;
     void onMpvFrameNeedsRender();
     void onRendererReady();
-#endif
-#ifdef Q_OS_ANDROID
     void onWindowFrameSwapped();
     void setFrameGenLoopActive(bool active) { m_frameGenLoopActive.store(active, std::memory_order_release); }
+    int takeTickCount() { return m_tickCounter.exchange(0, std::memory_order_acq_rel); }
 #endif
     void setFrameGenStats(const QString &stats);
     void setWinAiStats(const QString &stats);
@@ -124,7 +123,7 @@ Q_SIGNALS:
     void playbackFinished();
 
 protected:
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
     void itemChange(ItemChange change, const ItemChangeData &value) override;
 #endif
 
@@ -169,6 +168,7 @@ private:
     QString m_aiUpscaleModel;
     QString m_winAiStats;
     std::atomic<bool> m_frameGenLoopActive{false};
+    std::atomic<int> m_tickCounter{0};
     QMetaObject::Connection m_frameSwappedConn;
 
     QString m_pendingUrl;

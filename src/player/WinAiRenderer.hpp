@@ -46,7 +46,7 @@ public:
 
 private:
     struct CapturedFrame {
-        std::vector<uint8_t> rgb;
+        std::vector<uint8_t> rgba;
         int width = 0;
         int height = 0;
         uint64_t seq = 0;
@@ -75,6 +75,7 @@ private:
     void startWorker();
     void stopWorker();
     void workerLoop();
+    void enqueueCapturedFrame(std::vector<uint8_t> &&rgba, int w, int h, double dtMs);
 
     bool ensureGlResources(const QSize &capSize, QOpenGLFunctions *gl);
     void destroyGlResources(QOpenGLFunctions *gl);
@@ -105,12 +106,23 @@ private:
     QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
     GLuint m_tex[4] = {0, 0, 0, 0};
+    int m_slotAllocW[4] = {0, 0, 0, 0};
+    int m_slotAllocH[4] = {0, 0, 0, 0};
     int m_texW = 0;
     int m_texH = 0;
     int m_uploadedCount = 0;
     bool m_uploadedCut = false;
     uint64_t m_uploadedSeq = 0;
     std::vector<uint8_t> m_readBuf;
+
+    // Async Dual-PBO readback
+    GLuint m_pbo[2] = {0, 0};
+    bool m_pboValid[2] = {false, false};
+    int m_pboIdx = 0;
+    size_t m_pboBytes = 0;
+    QSize m_pboSize;
+    double m_pboDtMs[2] = {41.67, 41.67};
+    bool m_pboFailed = false;
 
     // Timing & capture tracking
     QElapsedTimer m_mpvTimer;
@@ -120,6 +132,7 @@ private:
     double m_estIntervalMs = 41.67;
     int m_statOutFrames = 0;
     int m_statMpvFrames = 0;
+    int m_statTicks = 0;
 
     // Worker communication
     std::thread m_worker;

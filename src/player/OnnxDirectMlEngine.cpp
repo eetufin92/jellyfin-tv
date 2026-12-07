@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <thread>
 
 namespace {
 
@@ -137,6 +138,30 @@ QString consumeOrtStatus(const OrtApi *api, OrtStatus *st)
     const QString out = msg ? QString::fromUtf8(msg) : QStringLiteral("Unknown ONNX Runtime error");
     if (api) api->ReleaseStatus(st);
     return out;
+}
+
+template <typename Fn>
+void parallelForRows(int totalRows, Fn &&fn)
+{
+    if (totalRows <= 0) return;
+    const int nThreads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 4);
+    if (nThreads <= 1 || totalRows < 256) {
+        fn(0, totalRows);
+        return;
+    }
+    std::thread workers[3];
+    const int step = (totalRows + nThreads - 1) / nThreads;
+    int spawned = 0;
+    for (int t = 1; t < nThreads; ++t) {
+        const int y0 = t * step;
+        if (y0 >= totalRows) break;
+        const int y1 = std::min(totalRows, y0 + step);
+        workers[spawned++] = std::thread([&fn, y0, y1]() { fn(y0, y1); });
+    }
+    fn(0, std::min(totalRows, step));
+    for (int i = 0; i < spawned; ++i) {
+        workers[i].join();
+    }
 }
 
 } // namespace
@@ -446,36 +471,36 @@ bool OnnxDirectMlEngine::loadModel(const QString &modelPath, QString *errOut)
     return true;
 }
 
-bool OnnxDirectMlEngine::runUpscale(const uint8_t *srcRgb, int w, int h,
-                                    std::vector<uint8_t> &outRgb, int &outW, int &outH,
+bool OnnxDirectMlEngine::runUpscale(const uint8_t *srcRgba, int w, int h,
+                                    std::vector<uint8_t> &outRgba, int &outW, int &outH,
                                     QString *errOut)
 {
-    if (!m_session || m_kind != ModelKind::Upscaler || !srcRgb) return false;
-    return runInferenceInternal({srcRgb}, {}, w, h, outRgb, outW, outH, errOut);
+    if (!m_session || m_kind != ModelKind::Upscaler || !srcRgba) return false;
+    return runInferenceInternal({srcRgba}, {}, w, h, outRgba, outW, outH, errOut);
 }
 
 bool OnnxDirectMlEngine::runRife(const uint8_t *frameA, const uint8_t *frameB, int w, int h,
-                                 float timestep, std::vector<uint8_t> &outRgb,
+                                 float timestep, std::vector<uint8_t> &outRgba,
                                  QString *errOut)
 {
     if (!m_session || m_kind != ModelKind::Rife || !frameA || !frameB) return false;
     int outW = 0, outH = 0;
-    return runInferenceInternal({frameA, frameB}, {timestep}, w, h, outRgb, outW, outH, errOut);
+    return runInferenceInternal({frameA, frameB}, {timestep}, w, h, outRgba, outW, outH, errOut);
 }
 
 bool OnnxDirectMlEngine::runDrba(const uint8_t *f0, const uint8_t *f1, const uint8_t *f2, const uint8_t *f3,
-                                 int w, int h, float timestep, std::vector<uint8_t> &outRgb,
+                                 int w, int h, float timestep, std::vector<uint8_t> &outRgba,
                                  QString *errOut)
 {
     if (!m_session || m_kind != ModelKind::Drba || !f0 || !f1 || !f2 || !f3) return false;
     int outW = 0, outH = 0;
-    return runInferenceInternal({f0, f1, f2, f3}, {timestep, 1.0f}, w, h, outRgb, outW, outH, errOut);
+    return runInferenceInternal({f0, f1, f2, f3}, {timestep, 1.0f}, w, h, outRgba, outW, outH, errOut);
 }
 
-bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *> &rgbFrames,
+bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *> &rgbaFrames,
                                               const std::vector<float> &scalarChannels,
                                               int w, int h,
-                                              std::vector<uint8_t> &outRgb, int &outW, int &outH,
+                                              std::vector<uint8_t> &outRgba, int &outW, int &outH,
                                               QString *errOut)
 {
     if (w <= 0 || h <= 0) return false;
@@ -495,22 +520,24 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
             m_inBuf16.resize(totalElems);
             uint16_t *dstBase = m_inBuf16.data();
             size_t chOffset = 0;
-            for (const uint8_t *rgb : rgbFrames) {
+            for (const uint8_t *rgba : rgbaFrames) {
                 uint16_t *dstR = dstBase + chOffset * planePixels;
                 uint16_t *dstG = dstR + planePixels;
                 uint16_t *dstB = dstG + planePixels;
-                for (int y = 0; y < padH; ++y) {
-                    const int sy = (y < h) ? y : (h - 1);
-                    const uint8_t *srcRow = rgb + static_cast<size_t>(sy) * w * 3;
-                    const size_t rowOff = static_cast<size_t>(y) * padW;
-                    for (int x = 0; x < padW; ++x) {
-                        const int sx = (x < w) ? x : (w - 1);
-                        const uint8_t *px = srcRow + sx * 3;
-                        dstR[rowOff + x] = lut.u8ToFp16[px[0]];
-                        dstG[rowOff + x] = lut.u8ToFp16[px[1]];
-                        dstB[rowOff + x] = lut.u8ToFp16[px[2]];
+                parallelForRows(padH, [&](int y0, int y1) {
+                    for (int y = y0; y < y1; ++y) {
+                        const int sy = (y < h) ? y : (h - 1);
+                        const uint8_t *srcRow = rgba + static_cast<size_t>(sy) * w * 4;
+                        const size_t rowOff = static_cast<size_t>(y) * padW;
+                        for (int x = 0; x < padW; ++x) {
+                            const int sx = (x < w) ? x : (w - 1);
+                            const uint8_t *px = srcRow + sx * 4;
+                            dstR[rowOff + x] = lut.u8ToFp16[px[0]];
+                            dstG[rowOff + x] = lut.u8ToFp16[px[1]];
+                            dstB[rowOff + x] = lut.u8ToFp16[px[2]];
+                        }
                     }
-                }
+                });
                 chOffset += 3;
             }
             for (float s : scalarChannels) {
@@ -525,22 +552,24 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
             m_inBuf32.resize(totalElems);
             float *dstBase = m_inBuf32.data();
             size_t chOffset = 0;
-            for (const uint8_t *rgb : rgbFrames) {
+            for (const uint8_t *rgba : rgbaFrames) {
                 float *dstR = dstBase + chOffset * planePixels;
                 float *dstG = dstR + planePixels;
                 float *dstB = dstG + planePixels;
-                for (int y = 0; y < padH; ++y) {
-                    const int sy = (y < h) ? y : (h - 1);
-                    const uint8_t *srcRow = rgb + static_cast<size_t>(sy) * w * 3;
-                    const size_t rowOff = static_cast<size_t>(y) * padW;
-                    for (int x = 0; x < padW; ++x) {
-                        const int sx = (x < w) ? x : (w - 1);
-                        const uint8_t *px = srcRow + sx * 3;
-                        dstR[rowOff + x] = lut.u8ToF32[px[0]];
-                        dstG[rowOff + x] = lut.u8ToF32[px[1]];
-                        dstB[rowOff + x] = lut.u8ToF32[px[2]];
+                parallelForRows(padH, [&](int y0, int y1) {
+                    for (int y = y0; y < y1; ++y) {
+                        const int sy = (y < h) ? y : (h - 1);
+                        const uint8_t *srcRow = rgba + static_cast<size_t>(sy) * w * 4;
+                        const size_t rowOff = static_cast<size_t>(y) * padW;
+                        for (int x = 0; x < padW; ++x) {
+                            const int sx = (x < w) ? x : (w - 1);
+                            const uint8_t *px = srcRow + sx * 4;
+                            dstR[rowOff + x] = lut.u8ToF32[px[0]];
+                            dstG[rowOff + x] = lut.u8ToF32[px[1]];
+                            dstB[rowOff + x] = lut.u8ToF32[px[2]];
+                        }
                     }
-                }
+                });
                 chOffset += 3;
             }
             for (float s : scalarChannels) {
@@ -600,33 +629,39 @@ bool OnnxDirectMlEngine::runInferenceInternal(const std::vector<const uint8_t *>
             return false;
         }
 
-        outRgb.resize(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 3);
+        outRgba.resize(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4);
         if (actualOutType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
             const uint16_t *srcR = static_cast<const uint16_t *>(rawOut);
             const uint16_t *srcG = srcR + outPlane;
             const uint16_t *srcB = srcG + outPlane;
-            for (int y = 0; y < outH; ++y) {
-                const size_t srcOff = static_cast<size_t>(y) * fullOutW;
-                uint8_t *dstRow = outRgb.data() + static_cast<size_t>(y) * outW * 3;
-                for (int x = 0; x < outW; ++x) {
-                    dstRow[x * 3 + 0] = lut.fp16ToU8[srcR[srcOff + x]];
-                    dstRow[x * 3 + 1] = lut.fp16ToU8[srcG[srcOff + x]];
-                    dstRow[x * 3 + 2] = lut.fp16ToU8[srcB[srcOff + x]];
+            parallelForRows(outH, [&](int y0, int y1) {
+                for (int y = y0; y < y1; ++y) {
+                    const size_t srcOff = static_cast<size_t>(y) * fullOutW;
+                    uint8_t *dstRow = outRgba.data() + static_cast<size_t>(y) * outW * 4;
+                    for (int x = 0; x < outW; ++x) {
+                        dstRow[x * 4 + 0] = lut.fp16ToU8[srcR[srcOff + x]];
+                        dstRow[x * 4 + 1] = lut.fp16ToU8[srcG[srcOff + x]];
+                        dstRow[x * 4 + 2] = lut.fp16ToU8[srcB[srcOff + x]];
+                        dstRow[x * 4 + 3] = 255;
+                    }
                 }
-            }
+            });
         } else {
             const float *srcR = static_cast<const float *>(rawOut);
             const float *srcG = srcR + outPlane;
             const float *srcB = srcG + outPlane;
-            for (int y = 0; y < outH; ++y) {
-                const size_t srcOff = static_cast<size_t>(y) * fullOutW;
-                uint8_t *dstRow = outRgb.data() + static_cast<size_t>(y) * outW * 3;
-                for (int x = 0; x < outW; ++x) {
-                    dstRow[x * 3 + 0] = static_cast<uint8_t>(std::lround(std::clamp(srcR[srcOff + x], 0.0f, 1.0f) * 255.0f));
-                    dstRow[x * 3 + 1] = static_cast<uint8_t>(std::lround(std::clamp(srcG[srcOff + x], 0.0f, 1.0f) * 255.0f));
-                    dstRow[x * 3 + 2] = static_cast<uint8_t>(std::lround(std::clamp(srcB[srcOff + x], 0.0f, 1.0f) * 255.0f));
+            parallelForRows(outH, [&](int y0, int y1) {
+                for (int y = y0; y < y1; ++y) {
+                    const size_t srcOff = static_cast<size_t>(y) * fullOutW;
+                    uint8_t *dstRow = outRgba.data() + static_cast<size_t>(y) * outW * 4;
+                    for (int x = 0; x < outW; ++x) {
+                        dstRow[x * 4 + 0] = static_cast<uint8_t>(std::lround(std::clamp(srcR[srcOff + x], 0.0f, 1.0f) * 255.0f));
+                        dstRow[x * 4 + 1] = static_cast<uint8_t>(std::lround(std::clamp(srcG[srcOff + x], 0.0f, 1.0f) * 255.0f));
+                        dstRow[x * 4 + 2] = static_cast<uint8_t>(std::lround(std::clamp(srcB[srcOff + x], 0.0f, 1.0f) * 255.0f));
+                        dstRow[x * 4 + 3] = 255;
+                    }
                 }
-            }
+            });
         }
 
         m_api->ReleaseValue(outTensor);

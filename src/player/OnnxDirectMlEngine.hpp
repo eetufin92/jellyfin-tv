@@ -5,7 +5,6 @@
 #ifdef JELLYFIN_TV_HAS_ONNXRUNTIME
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,6 +16,7 @@ struct OrtAllocator;
 
 /// Dynamically loads onnxruntime.dll + DirectML.dll at runtime via the pure C API
 /// and runs ONNX frame-generation (RIFE C=7, distilDRBA C=14) and upscaling (C=3) models on GPU.
+/// All input and output buffers are tightly packed 4-byte RGBA8 (alpha ignored on input, 255 on output).
 class OnnxDirectMlEngine
 {
 public:
@@ -44,26 +44,26 @@ public:
     QString backendTag() const { return m_backendTag; }
 
     /// Runs single-frame upscaler/restorer [1, 3, H, W] -> [1, 3, outW, outH].
-    bool runUpscale(const uint8_t *srcRgb, int w, int h,
-                    std::vector<uint8_t> &outRgb, int &outW, int &outH,
+    bool runUpscale(const uint8_t *srcRgba, int w, int h,
+                    std::vector<uint8_t> &outRgba, int &outW, int &outH,
                     QString *errOut = nullptr);
 
     /// Runs RIFE frame interpolation [1, 7, H, W] for timestep in (0, 1).
     bool runRife(const uint8_t *frameA, const uint8_t *frameB, int w, int h,
-                 float timestep, std::vector<uint8_t> &outRgb,
+                 float timestep, std::vector<uint8_t> &outRgba,
                  QString *errOut = nullptr);
 
     /// Runs distilDRBA frame interpolation [1, 14, H, W] between f1 and f2.
     bool runDrba(const uint8_t *f0, const uint8_t *f1, const uint8_t *f2, const uint8_t *f3,
-                 int w, int h, float timestep, std::vector<uint8_t> &outRgb,
+                 int w, int h, float timestep, std::vector<uint8_t> &outRgba,
                  QString *errOut = nullptr);
 
 private:
     bool ensureRuntimeLoaded(QString *errOut);
-    bool runInferenceInternal(const std::vector<const uint8_t *> &rgbFrames,
+    bool runInferenceInternal(const std::vector<const uint8_t *> &rgbaFrames,
                               const std::vector<float> &scalarChannels,
                               int w, int h,
-                              std::vector<uint8_t> &outRgb, int &outW, int &outH,
+                              std::vector<uint8_t> &outRgba, int &outW, int &outH,
                               QString *errOut);
 
     const OrtApi *m_api = nullptr;
@@ -84,7 +84,6 @@ private:
     int m_scaleFactor = 1;
     int m_padMultiple = 1;
 
-    // Reusable planar I/O staging buffers to avoid per-frame heap churn
     std::vector<uint16_t> m_inBuf16;
     std::vector<float> m_inBuf32;
 };

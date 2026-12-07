@@ -6,6 +6,7 @@
 
 #include <QFileInfo>
 #include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
 #include <QOpenGLFramebufferObjectFormat>
 #include <QQuickOpenGLUtils>
 #include <QQuickWindow>
@@ -15,8 +16,8 @@
 #include <cmath>
 #include <cstring>
 
-#ifndef GL_RGB8
-#define GL_RGB8 0x8051
+#ifndef GL_RGBA8
+#define GL_RGBA8 0x8058
 #endif
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -26,6 +27,15 @@
 #endif
 #ifndef GL_UNPACK_ALIGNMENT
 #define GL_UNPACK_ALIGNMENT 0x0CF5
+#endif
+#ifndef GL_PIXEL_PACK_BUFFER
+#define GL_PIXEL_PACK_BUFFER 0x88EB
+#endif
+#ifndef GL_STREAM_READ
+#define GL_STREAM_READ 0x88E1
+#endif
+#ifndef GL_MAP_READ_BIT
+#define GL_MAP_READ_BIT 0x0001
 #endif
 
 namespace {
@@ -76,13 +86,13 @@ void main() {
 
 float computeStridedMad(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, int w, int h)
 {
-    if (a.size() != b.size() || a.size() < static_cast<size_t>(w) * h * 3) return 0.0f;
+    if (a.size() != b.size() || a.size() < static_cast<size_t>(w) * h * 4) return 0.0f;
     uint64_t sum = 0;
     uint64_t count = 0;
     for (int y = 0; y < h; y += 8) {
-        const size_t rowOff = static_cast<size_t>(y) * w * 3;
+        const size_t rowOff = static_cast<size_t>(y) * w * 4;
         for (int x = 0; x < w; x += 8) {
-            const size_t idx = rowOff + static_cast<size_t>(x) * 3;
+            const size_t idx = rowOff + static_cast<size_t>(x) * 4;
             sum += static_cast<uint64_t>(std::abs(static_cast<int>(a[idx]) - static_cast<int>(b[idx])));
             sum += static_cast<uint64_t>(std::abs(static_cast<int>(a[idx + 1]) - static_cast<int>(b[idx + 1])));
             sum += static_cast<uint64_t>(std::abs(static_cast<int>(a[idx + 2]) - static_cast<int>(b[idx + 2])));
@@ -141,6 +151,28 @@ void WinAiRenderer::stopWorker()
     if (m_worker.joinable()) {
         m_worker.join();
     }
+}
+
+void WinAiRenderer::enqueueCapturedFrame(std::vector<uint8_t> &&rgba, int w, int h, double dtMs)
+{
+    CapturedFrame cf;
+    cf.rgba = std::move(rgba);
+    cf.width = w;
+    cf.height = h;
+    cf.seq = ++m_captureSeq;
+    cf.dtMs = std::clamp(dtMs, 11.0, 65.0);
+    cf.fgModel = m_fgModel;
+    cf.fgMult = m_fgMult;
+    cf.upModel = m_upModel;
+
+    {
+        std::lock_guard<std::mutex> ilk(m_inMu);
+        while (m_inQueue.size() >= 2) {
+            m_inQueue.pop_front();
+        }
+        m_inQueue.push_back(std::move(cf));
+    }
+    m_inCv.notify_one();
 }
 
 void WinAiRenderer::workerLoop()
@@ -221,16 +253,16 @@ void WinAiRenderer::workerLoop()
         const bool runUp = upEngine.isLoaded();
 
         if (!runFg && !runUp) {
-            group.frames.push_back(latest.rgb);
+            group.frames.push_back(latest.rgba);
         } else if (!runFg && runUp) {
             std::vector<uint8_t> upOut;
             int outW = srcW, outH = srcH;
-            if (upEngine.runUpscale(latest.rgb.data(), srcW, srcH, upOut, outW, outH, &err)) {
+            if (upEngine.runUpscale(latest.rgba.data(), srcW, srcH, upOut, outW, outH, &err)) {
                 group.width = outW;
                 group.height = outH;
                 group.frames.push_back(std::move(upOut));
             } else {
-                group.frames.push_back(latest.rgb);
+                group.frames.push_back(latest.rgba);
                 std::lock_guard<std::mutex> olk(m_outMu);
                 m_workerError = err;
             }
@@ -240,26 +272,26 @@ void WinAiRenderer::workerLoop()
                 if (runUp) {
                     std::vector<uint8_t> upOut;
                     int outW = srcW, outH = srcH;
-                    if (upEngine.runUpscale(latest.rgb.data(), srcW, srcH, upOut, outW, outH, &err)) {
+                    if (upEngine.runUpscale(latest.rgba.data(), srcW, srcH, upOut, outW, outH, &err)) {
                         group.width = outW;
                         group.height = outH;
                         group.frames.push_back(std::move(upOut));
                     } else {
-                        group.frames.push_back(latest.rgb);
+                        group.frames.push_back(latest.rgba);
                     }
                 } else {
-                    group.frames.push_back(latest.rgb);
+                    group.frames.push_back(latest.rgba);
                 }
             } else {
                 const CapturedFrame &prevF = ring[ring.size() - 2];
                 const CapturedFrame &currF = ring[ring.size() - 1];
                 const CapturedFrame &prevPrevF = (ring.size() >= 3) ? ring[ring.size() - 3] : prevF;
-                const float mad = computeStridedMad(prevF.rgb, currF.rgb, srcW, srcH);
+                const float mad = computeStridedMad(prevF.rgba, currF.rgba, srcW, srcH);
                 const bool isCut = (mad > 0.22f);
                 group.sceneCut = isCut;
 
                 std::vector<std::vector<uint8_t>> stageFrames;
-                stageFrames.push_back(prevF.rgb);
+                stageFrames.push_back(prevF.rgba);
 
                 if (!isCut) {
                     const int mult = std::clamp(currF.fgMult, 2, 4);
@@ -268,11 +300,11 @@ void WinAiRenderer::workerLoop()
                         std::vector<uint8_t> mid;
                         bool ok = false;
                         if (fgEngine.kind() == OnnxDirectMlEngine::ModelKind::Drba) {
-                            ok = fgEngine.runDrba(prevPrevF.rgb.data(), prevF.rgb.data(),
-                                                  currF.rgb.data(), currF.rgb.data(),
+                            ok = fgEngine.runDrba(prevPrevF.rgba.data(), prevF.rgba.data(),
+                                                  currF.rgba.data(), currF.rgba.data(),
                                                   srcW, srcH, t, mid, &err);
                         } else {
-                            ok = fgEngine.runRife(prevF.rgb.data(), currF.rgb.data(),
+                            ok = fgEngine.runRife(prevF.rgba.data(), currF.rgba.data(),
                                                   srcW, srcH, t, mid, &err);
                         }
                         if (ok && !mid.empty()) {
@@ -335,8 +367,31 @@ bool WinAiRenderer::ensureGlResources(const QSize &capSize, QOpenGLFunctions *gl
         }
     }
 
+    QOpenGLContext *ctx = QOpenGLContext::currentContext();
+    QOpenGLExtraFunctions *glx = ctx ? ctx->extraFunctions() : nullptr;
+    const bool pboSupported = !m_pboFailed && glx && (!ctx->isOpenGLES() || ctx->format().majorVersion() >= 3);
+    if (pboSupported && (m_pbo[0] == 0 || m_pboSize != capSize)) {
+        while (gl->glGetError() != GL_NO_ERROR) {}
+        if (m_pbo[0] == 0) {
+            glx->glGenBuffers(2, m_pbo);
+        }
+        m_pboSize = capSize;
+        m_pboBytes = static_cast<size_t>(capSize.width()) * static_cast<size_t>(capSize.height()) * 4;
+        for (int i = 0; i < 2; ++i) {
+            glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, m_pbo[i]);
+            glx->glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(m_pboBytes), nullptr, GL_STREAM_READ);
+            m_pboValid[i] = false;
+        }
+        glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        m_pboIdx = 0;
+        if (gl->glGetError() != GL_NO_ERROR) {
+            glx->glDeleteBuffers(2, m_pbo);
+            m_pbo[0] = m_pbo[1] = 0;
+            m_pboFailed = true;
+        }
+    }
+
     if (!m_blitProg) {
-        QOpenGLContext *ctx = QOpenGLContext::currentContext();
         const bool gl3 = !ctx || ctx->format().majorVersion() >= 3;
         auto prog = std::make_unique<QOpenGLShaderProgram>();
         const char *vSrc = gl3 ? kQuadVert150 : kQuadVert120;
@@ -396,7 +451,20 @@ void WinAiRenderer::destroyGlResources(QOpenGLFunctions *gl)
     if (gl && m_tex[0] != 0) {
         gl->glDeleteTextures(4, m_tex);
     }
-    for (int i = 0; i < 4; ++i) m_tex[i] = 0;
+    QOpenGLContext *ctx = QOpenGLContext::currentContext();
+    QOpenGLExtraFunctions *glx = ctx ? ctx->extraFunctions() : nullptr;
+    if (glx && m_pbo[0] != 0) {
+        glx->glDeleteBuffers(2, m_pbo);
+    }
+    for (int i = 0; i < 4; ++i) {
+        m_tex[i] = 0;
+        m_slotAllocW[i] = 0;
+        m_slotAllocH[i] = 0;
+    }
+    m_pbo[0] = m_pbo[1] = 0;
+    m_pboValid[0] = m_pboValid[1] = false;
+    m_pboBytes = 0;
+    m_pboSize = QSize();
     m_texW = 0;
     m_texH = 0;
     m_uploadedCount = 0;
@@ -475,8 +543,10 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
     const double secs = static_cast<double>(elapsed) / 1000.0;
     const int outFps = qRound(m_statOutFrames / secs);
     const int mpvFps = qRound(m_statMpvFrames / secs);
+    const int tickFps = qRound(m_statTicks / secs);
     m_statOutFrames = 0;
     m_statMpvFrames = 0;
+    m_statTicks = 0;
     m_statTimer.restart();
 
     QString errCopy;
@@ -496,7 +566,7 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
     if (!m_upModel.isEmpty()) {
         parts.append(QFileInfo(m_upModel).completeBaseName());
     }
-    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7 (mpv %8) | %9ms")
+    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7 (mpv %8, tick %9) | %10ms")
                           .arg(tagCopy.isEmpty() ? QStringLiteral("DML") : tagCopy,
                                parts.join(QStringLiteral(" + ")))
                           .arg(srcW)
@@ -505,6 +575,7 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
                           .arg(outH)
                           .arg(outFps)
                           .arg(mpvFps)
+                          .arg(tickFps)
                           .arg(infMs, 0, 'f', 1);
     if (!errCopy.isEmpty()) {
         summary += QStringLiteral(" | ERR: %1").arg(errCopy.left(70));
@@ -530,6 +601,10 @@ void WinAiRenderer::synchronize(QQuickFramebufferObject *item)
     m_fgModel = pItem->aiFrameGenModel();
     m_fgMult = pItem->aiFrameGenMultiplier();
     m_upModel = pItem->aiUpscaleModel();
+
+    const bool aiWanted = !m_fgModel.isEmpty() || !m_upModel.isEmpty();
+    pItem->setFrameGenLoopActive(aiWanted && m_mediaLoaded && !m_paused);
+    m_statTicks += pItem->takeTickCount();
 }
 
 void WinAiRenderer::render()
@@ -546,6 +621,7 @@ void WinAiRenderer::render()
         if (!aiWanted) {
             std::lock_guard<std::mutex> ilk(m_inMu);
             m_inQueue.clear();
+            m_pboValid[0] = m_pboValid[1] = false;
         }
         renderPassthrough(targetFbo);
         QQuickOpenGLUtils::resetOpenGLState();
@@ -593,29 +669,46 @@ void WinAiRenderer::render()
 
             const int cw = m_captureFbo->width();
             const int ch = m_captureFbo->height();
-            m_readBuf.resize(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 3);
-            m_captureFbo->bind();
-            gl->glPixelStorei(GL_PACK_ALIGNMENT, 1);
-            gl->glReadPixels(0, 0, cw, ch, GL_RGB, GL_UNSIGNED_BYTE, m_readBuf.data());
+            QOpenGLExtraFunctions *glx = ctx ? ctx->extraFunctions() : nullptr;
+            const bool usePbo = !m_pboFailed && glx && m_pbo[0] != 0 && m_pboSize == capSize;
 
-            CapturedFrame cf;
-            cf.rgb = m_readBuf;
-            cf.width = cw;
-            cf.height = ch;
-            cf.seq = ++m_captureSeq;
-            cf.dtMs = std::clamp(dtMs, 11.0, 65.0);
-            cf.fgModel = m_fgModel;
-            cf.fgMult = m_fgMult;
-            cf.upModel = m_upModel;
-
-            {
-                std::lock_guard<std::mutex> ilk(m_inMu);
-                while (m_inQueue.size() >= 4) {
-                    m_inQueue.pop_front();
+            if (usePbo) {
+                const int readIdx = 1 - m_pboIdx;
+                if (m_pboValid[readIdx]) {
+                    glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, m_pbo[readIdx]);
+                    const void *mapped = glx->glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0,
+                                                               static_cast<GLsizeiptr>(m_pboBytes),
+                                                               GL_MAP_READ_BIT);
+                    if (mapped) {
+                        std::vector<uint8_t> rgba(m_pboBytes);
+                        std::memcpy(rgba.data(), mapped, m_pboBytes);
+                        glx->glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+                        glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+                        enqueueCapturedFrame(std::move(rgba), cw, ch, m_pboDtMs[readIdx]);
+                    } else {
+                        glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+                        m_pboFailed = true;
+                    }
+                    m_pboValid[readIdx] = false;
                 }
-                m_inQueue.push_back(std::move(cf));
+
+                m_captureFbo->bind();
+                glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, m_pbo[m_pboIdx]);
+                gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+                gl->glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glx->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+                m_pboDtMs[m_pboIdx] = std::clamp(dtMs, 11.0, 65.0);
+                m_pboValid[m_pboIdx] = true;
+                m_pboIdx = 1 - m_pboIdx;
+            } else {
+                const size_t bytes = static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4;
+                m_readBuf.resize(bytes);
+                m_captureFbo->bind();
+                gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+                gl->glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, m_readBuf.data());
+                std::vector<uint8_t> copyBuf = m_readBuf;
+                enqueueCapturedFrame(std::move(copyBuf), cw, ch, dtMs);
             }
-            m_inCv.notify_one();
         }
     }
 
@@ -633,7 +726,6 @@ void WinAiRenderer::render()
 
     if (gotFresh) {
         const int count = std::min(static_cast<int>(fresh.frames.size()), 4);
-        const bool reallocTex = (fresh.width != m_texW || fresh.height != m_texH);
         m_texW = fresh.width;
         m_texH = fresh.height;
         m_uploadedCount = count;
@@ -642,15 +734,17 @@ void WinAiRenderer::render()
         m_estIntervalMs = 0.7 * m_estIntervalMs + 0.3 * fresh.dtMs;
         m_displayTimer.restart();
 
-        gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         for (int i = 0; i < count; ++i) {
             gl->glBindTexture(GL_TEXTURE_2D, m_tex[i]);
-            if (reallocTex) {
-                gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, m_texW, m_texH, 0,
-                                 GL_RGB, GL_UNSIGNED_BYTE, fresh.frames[i].data());
+            if (m_slotAllocW[i] != m_texW || m_slotAllocH[i] != m_texH) {
+                gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_texW, m_texH, 0,
+                                 GL_RGBA, GL_UNSIGNED_BYTE, fresh.frames[i].data());
+                m_slotAllocW[i] = m_texW;
+                m_slotAllocH[i] = m_texH;
             } else {
                 gl->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, m_texW, m_texH,
-                                    GL_RGB, GL_UNSIGNED_BYTE, fresh.frames[i].data());
+                                    GL_RGBA, GL_UNSIGNED_BYTE, fresh.frames[i].data());
             }
         }
         gl->glBindTexture(GL_TEXTURE_2D, 0);
