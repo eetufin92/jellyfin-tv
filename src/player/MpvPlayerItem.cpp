@@ -532,7 +532,7 @@ void MpvPlayerItem::onMpvFrameNeedsRender()
 
 void MpvPlayerItem::onRendererReady()
 {
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
     ensureFrameSwappedConnection(window());
 #endif
     Q_EMIT ready();
@@ -542,6 +542,7 @@ void MpvPlayerItem::onRendererReady()
 #if defined(Q_OS_ANDROID) || defined(JELLYFIN_TV_HAS_ONNXRUNTIME)
 void MpvPlayerItem::onWindowFrameSwapped()
 {
+    m_swapCounter.fetch_add(1, std::memory_order_relaxed);
     if (m_frameGenLoopActive.load(std::memory_order_acquire) && m_mediaLoaded && !m_paused) {
         update();
     }

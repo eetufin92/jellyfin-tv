@@ -123,9 +123,6 @@ int main(int argc, char *argv[])
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
 #ifdef Q_OS_WIN
-    if (!qEnvironmentVariableIsSet("QSG_RENDER_LOOP")) {
-        qputenv("QSG_RENDER_LOOP", "threaded");
-    }
     wchar_t modPath[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, modPath, MAX_PATH) > 0) {
         g_winExeDir = QFileInfo(QString::fromWCharArray(modPath)).absolutePath();

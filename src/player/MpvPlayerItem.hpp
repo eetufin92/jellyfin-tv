@@ -71,6 +71,7 @@ public:
     void onRendererReady();
     void onWindowFrameSwapped();
     int takeTickCount() { return m_tickCounter.exchange(0, std::memory_order_acq_rel); }
+    int takeSwapCount() { return m_swapCounter.exchange(0, std::memory_order_acq_rel); }
 #endif
     void setFrameGenStats(const QString &stats);
     void setWinAiStats(const QString &stats);
@@ -169,6 +170,7 @@ private:
     QString m_winAiStats;
     std::atomic<bool> m_frameGenLoopActive{false};
     std::atomic<int> m_tickCounter{0};
+    std::atomic<int> m_swapCounter{0};
     QMetaObject::Connection m_frameSwappedConn;
 
     QString m_pendingUrl;

@@ -549,9 +549,16 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
     const int outFps = qRound(m_statOutFrames / secs);
     const int mpvFps = qRound(m_statMpvFrames / secs);
     const int tickFps = qRound(m_statTicks / secs);
+    const int swapFps = qRound(m_statSwaps / secs);
+    const double avgRendMs = (m_statOutFrames > 0) ? (static_cast<double>(m_statRendNs) / 1e6 / m_statOutFrames) : 0.0;
+    const double avgGapMs = (m_statGapCount > 0) ? (static_cast<double>(m_statGapNs) / 1e6 / m_statGapCount) : 0.0;
     m_statOutFrames = 0;
     m_statMpvFrames = 0;
     m_statTicks = 0;
+    m_statSwaps = 0;
+    m_statRendNs = 0;
+    m_statGapNs = 0;
+    m_statGapCount = 0;
     m_statTimer.restart();
 
     QString errCopy;
@@ -574,7 +581,7 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
         parts.append(QFileInfo(m_upModel).completeBaseName());
     }
     const int hzRounded = qRound(m_displayHz);
-    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7/%8Hz (mpv %9, tick %10) | %11ms (GPU %12ms)")
+    QString summary = QStringLiteral("AI [%1]: %2 | %3x%4 -> %5x%6 | Out %7/%8Hz (mpv %9, tick %10, swp %11, r %12/g %13ms) | %14ms (GPU %15ms)")
                           .arg(tagCopy.isEmpty() ? QStringLiteral("DML") : tagCopy,
                                parts.join(QStringLiteral(" + ")))
                           .arg(srcW)
@@ -585,6 +592,9 @@ void WinAiRenderer::publishStats(int outW, int outH, int srcW, int srcH)
                           .arg(hzRounded)
                           .arg(mpvFps)
                           .arg(tickFps)
+                          .arg(swapFps)
+                          .arg(avgRendMs, 0, 'f', 1)
+                          .arg(avgGapMs, 0, 'f', 1)
                           .arg(infMs, 0, 'f', 1)
                           .arg(gpuMs, 0, 'f', 1);
     if (!errCopy.isEmpty()) {
@@ -617,6 +627,7 @@ void WinAiRenderer::synchronize(QQuickFramebufferObject *item)
     const bool aiWanted = !m_fgModel.isEmpty() || !m_upModel.isEmpty();
     pItem->setFrameGenLoopActive(aiWanted && m_mediaLoaded && !m_paused);
     m_statTicks += pItem->takeTickCount();
+    m_statSwaps += pItem->takeSwapCount();
 }
 
 void WinAiRenderer::render()
@@ -624,6 +635,13 @@ void WinAiRenderer::render()
     if (!m_mpvGl) return;
     QOpenGLFramebufferObject *targetFbo = framebufferObject();
     if (!targetFbo) return;
+
+    if (m_renderExitTimer.isValid()) {
+        m_statGapNs += m_renderExitTimer.nsecsElapsed();
+        m_statGapCount++;
+    }
+    QElapsedTimer rendTimer;
+    rendTimer.start();
 
     const bool aiWanted = !m_fgModel.isEmpty() || !m_upModel.isEmpty();
     const uint64_t updateFlags = mpv_render_context_update(m_mpvGl);
@@ -637,6 +655,7 @@ void WinAiRenderer::render()
         }
         renderPassthrough(targetFbo);
         QQuickOpenGLUtils::resetOpenGLState();
+        m_renderExitTimer.restart();
         return;
     }
 
@@ -653,6 +672,7 @@ void WinAiRenderer::render()
     if (!ensureGlResources(capSize, gl)) {
         renderPassthrough(targetFbo);
         QQuickOpenGLUtils::resetOpenGLState();
+        m_renderExitTimer.restart();
         return;
     }
 
@@ -666,9 +686,11 @@ void WinAiRenderer::render()
             0,
         };
         int flipY = 0;
+        int noBlock = 0;
         mpv_render_param params[] = {
             {MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
             {MPV_RENDER_PARAM_FLIP_Y, &flipY},
+            {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noBlock},
             {MPV_RENDER_PARAM_INVALID, nullptr},
         };
         mpv_render_context_render(m_mpvGl, params);
@@ -770,9 +792,13 @@ void WinAiRenderer::render()
             slot = std::clamp(static_cast<int>(phase * m_uploadedCount), 0, m_uploadedCount - 1);
         }
         drawTextureFit(gl, targetFbo, m_tex[slot], m_texW, m_texH);
+        m_statRendNs += rendTimer.nsecsElapsed();
+        m_renderExitTimer.restart();
         publishStats(m_texW, m_texH, capSize.width(), capSize.height());
     } else {
         drawTextureFit(gl, targetFbo, m_captureFbo->texture(), capSize.width(), capSize.height());
+        m_statRendNs += rendTimer.nsecsElapsed();
+        m_renderExitTimer.restart();
         publishStats(capSize.width(), capSize.height(), capSize.width(), capSize.height());
     }
 

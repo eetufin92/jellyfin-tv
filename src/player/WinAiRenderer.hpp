@@ -130,11 +130,16 @@ private:
     QElapsedTimer m_mpvTimer;
     QElapsedTimer m_displayTimer;
     QElapsedTimer m_statTimer;
+    QElapsedTimer m_renderExitTimer;
     uint64_t m_captureSeq = 0;
     double m_estIntervalMs = 41.67;
     int m_statOutFrames = 0;
     int m_statMpvFrames = 0;
     int m_statTicks = 0;
+    int m_statSwaps = 0;
+    int64_t m_statRendNs = 0;
+    int64_t m_statGapNs = 0;
+    int m_statGapCount = 0;
 
     // Worker communication
     std::thread m_worker;
