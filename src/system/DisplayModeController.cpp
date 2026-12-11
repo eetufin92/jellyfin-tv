@@ -86,6 +86,65 @@ QString DisplayModeController::baseDesktopMode()
     return QStringLiteral("2560x1440@119.998Hz");
 }
 
+QString DisplayModeController::pickHealthyDesktopMode(const QList<OutputModeEntry> &availableModes,
+                                                      int curW,
+                                                      int curH,
+                                                      double curHz,
+                                                      const QString &currentModeString)
+{
+    const bool isDci4k = (curW == 4096 && curH == 2160);
+    const bool isLowHz = (curHz > 0.0 && curHz < 45.0);
+    if (!isDci4k && !isLowHz) {
+        return currentModeString;
+    }
+
+    auto isHealthy = [](const OutputModeEntry &m) {
+        return m.width > 0 && m.height >= 720
+               && !(m.width == 4096 && m.height == 2160)
+               && m.refreshHz >= 49.0;
+    };
+
+    const int wantW = isDci4k ? 3840 : curW;
+    const int wantH = curH;
+
+    auto betterRefresh = [](double a, double b) {
+        const bool aCap = (a <= 125.0);
+        const bool bCap = (b <= 125.0);
+        if (aCap != bCap) return aCap;
+        return a > b;
+    };
+
+    const OutputModeEntry *bestSameRes = nullptr;
+    for (const OutputModeEntry &m : availableModes) {
+        if (!isHealthy(m)) continue;
+        if (m.width == wantW && m.height == wantH) {
+            if (!bestSameRes || betterRefresh(m.refreshHz, bestSameRes->refreshHz)) {
+                bestSameRes = &m;
+            }
+        }
+    }
+    if (bestSameRes) {
+        return bestSameRes->modeString;
+    }
+
+    const OutputModeEntry *bestAny = nullptr;
+    for (const OutputModeEntry &m : availableModes) {
+        if (!isHealthy(m)) continue;
+        if (!bestAny) {
+            bestAny = &m;
+            continue;
+        }
+        const int64_t areaM = static_cast<int64_t>(m.width) * m.height;
+        const int64_t areaBest = static_cast<int64_t>(bestAny->width) * bestAny->height;
+        if (areaM != areaBest) {
+            if (areaM > areaBest && m.width <= 3840) bestAny = &m;
+        } else if (betterRefresh(m.refreshHz, bestAny->refreshHz)) {
+            bestAny = &m;
+        }
+    }
+    return bestAny ? bestAny->modeString : currentModeString;
+}
+
 static QString formatModeString(int w, int h, int refreshMillihz)
 {
     const double hz = static_cast<double>(refreshMillihz) / 1000.0;
@@ -151,15 +210,21 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
             return fallback;
         }
 
+        const int preferredWidth = want4k ? 3840 : 1920;
         const int preferredHeight = want4k ? 2160 : 1080;
         for (const OutputModeEntry &m : availableModes) {
-            if (m.height == preferredHeight && std::abs(m.refreshHz - targetHz) < 0.012) {
+            if (m.width == preferredWidth && m.height == preferredHeight && std::abs(m.refreshHz - targetHz) < 0.012) {
                 return m.modeString;
             }
         }
-        // Fallback to any matching refresh (e.g. 1080p@50Hz when 4K lacks 50Hz)
         for (const OutputModeEntry &m : availableModes) {
-            if (m.height >= 1080 && std::abs(m.refreshHz - targetHz) < 0.012) {
+            if (m.height == preferredHeight && !(m.width == 4096 && m.height == 2160) && std::abs(m.refreshHz - targetHz) < 0.012) {
+                return m.modeString;
+            }
+        }
+        // Fallback to any matching non-DCI refresh (e.g. 1080p@50Hz when 4K lacks 50Hz)
+        for (const OutputModeEntry &m : availableModes) {
+            if (m.height >= 1080 && !(m.width == 4096 && m.height == 2160) && std::abs(m.refreshHz - targetHz) < 0.012) {
                 return m.modeString;
             }
         }
@@ -365,14 +430,20 @@ void DisplayModeController::queryOutputsAndEvaluate()
     }
 
     if (!targetOut.isEmpty()) {
-        m_outputName = targetOut.value(QStringLiteral("name")).toString();
+        const QString newOutName = targetOut.value(QStringLiteral("name")).toString();
+        if (m_outputName != newOutName) {
+            m_outputName = newOutName;
+            m_desktopModeLocked = false;
+        }
         const QJsonObject cm = targetOut.value(QStringLiteral("current_mode")).toObject();
+        const int cmW = cm.value(QStringLiteral("width")).toInt();
+        const int cmH = cm.value(QStringLiteral("height")).toInt();
+        const double cmHz = cm.value(QStringLiteral("refresh")).toDouble() / 1000.0;
         if (!cm.isEmpty()) {
-            m_currentMode = formatModeString(cm.value(QStringLiteral("width")).toInt(),
-                                             cm.value(QStringLiteral("height")).toInt(),
-                                             cm.value(QStringLiteral("refresh")).toInt());
-            if (!m_playing && !m_outputName.startsWith(QStringLiteral("HEADLESS"))) {
-                m_desktopMode = m_currentMode;
+            const QString curStr = formatModeString(cmW, cmH, cm.value(QStringLiteral("refresh")).toInt());
+            if (m_currentMode != curStr) {
+                m_currentMode = curStr;
+                Q_EMIT currentModeChanged();
             }
         }
         m_availableModes.clear();
@@ -385,6 +456,16 @@ void DisplayModeController::queryOutputsAndEvaluate()
             e.refreshHz = mo.value(QStringLiteral("refresh")).toDouble() / 1000.0;
             e.modeString = formatModeString(e.width, e.height, mo.value(QStringLiteral("refresh")).toInt());
             m_availableModes.append(e);
+        }
+        if (!m_playing && !m_outputName.startsWith(QStringLiteral("HEADLESS")) && !cm.isEmpty()) {
+            const bool stuckMode = (cmW == 4096 && cmH == 2160) || (cmHz > 0.0 && cmHz < 45.0);
+            if (!stuckMode) {
+                m_desktopMode = m_currentMode;
+                m_desktopModeLocked = true;
+            } else if (!m_desktopModeLocked) {
+                m_desktopMode = pickHealthyDesktopMode(m_availableModes, cmW, cmH, cmHz, m_currentMode);
+                m_desktopModeLocked = true;
+            }
         }
     }
 

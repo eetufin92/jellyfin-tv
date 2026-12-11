@@ -38,6 +38,11 @@ public:
     Q_INVOKABLE void restoreDesktopMode();
 
     static QString baseDesktopMode();
+    static QString pickHealthyDesktopMode(const QList<OutputModeEntry> &availableModes,
+                                          int curW,
+                                          int curH,
+                                          double curHz,
+                                          const QString &currentModeString);
     static QString chooseModeForMedia(const QString &policy,
                                       double fps,
                                       int videoHeight,
@@ -78,6 +83,7 @@ private:
     QString m_targetMode;
     QList<OutputModeEntry> m_availableModes;
     bool m_playing = false;
+    bool m_desktopModeLocked = false;
     int m_videoHeight = 0;
     double m_fps = 0.0;
     bool m_shaderActive = false;
