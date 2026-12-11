@@ -297,6 +297,19 @@ FocusScope {
             "Fallback preset when no library or series override is set",
             Presets.presetName(Presets.globalDefaultId))
 
+        var allPresets = Presets.presets
+        for (var pi = 0; pi < allPresets.length; ++pi) {
+            var pr = allPresets[pi]
+            var shLabel = pr.shaderProfile === "anime4k-hq"
+                              ? "Anime4K HQ"
+                              : (pr.shaderProfile === "anime4k-fast" ? "Anime4K Fast" : "Off")
+            add("ai", "AI & Shaders", "presetshader",
+                "Default Shader (" + pr.name + ")",
+                "Shader profile loaded whenever preset '" + pr.name + "' is selected",
+                shLabel,
+                pr.id)
+        }
+
         if (LosslessScaling.installed) {
             add("ai", "AI & Shaders", "losslessscaling",
                 "Lossless Scaling (Windows)",
@@ -453,6 +466,19 @@ FocusScope {
             AppConfig.seekStepSec = s === 5 ? 10 : (s === 10 ? 15 : (s === 15 ? 30 : 5))
         } else if (row.rowId === "globalpreset") {
             Presets.globalDefaultId = cyclePresetId(Presets.globalDefaultId, false)
+        } else if (row.rowId === "presetshader") {
+            var plist = Presets.presets
+            for (var pIdx = 0; pIdx < plist.length; ++pIdx) {
+                var po = plist[pIdx]
+                if (po.id === row.libId) {
+                    var nxtSh = po.shaderProfile === "off"
+                                    ? "anime4k-fast"
+                                    : (po.shaderProfile === "anime4k-fast" ? "anime4k-hq" : "off")
+                    Presets.savePreset(po.id, po.name, po.audioLangs, po.subtitleMode,
+                                       po.subtitleLangs, po.preferAssOverSrt, po.avoidSignsSongs, nxtSh)
+                    break
+                }
+            }
         } else if (row.rowId === "displaymode") {
             var dp = AppConfig.displayModePolicy
             AppConfig.displayModePolicy = (dp === "off") ? "cinema" : (dp === "cinema" ? "refresh" : "off")
