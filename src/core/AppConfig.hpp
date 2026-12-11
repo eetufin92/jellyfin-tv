@@ -2,6 +2,8 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QVariantMap>
 
 class AppConfig : public QObject
 {
@@ -34,6 +36,19 @@ class AppConfig : public QObject
     Q_PROPERTY(QString aiFrameGenModel READ aiFrameGenModel WRITE setAiFrameGenModel NOTIFY configChanged)
     Q_PROPERTY(int aiFrameGenMultiplier READ aiFrameGenMultiplier WRITE setAiFrameGenMultiplier NOTIFY configChanged)
     Q_PROPERTY(QString aiUpscaleModel READ aiUpscaleModel WRITE setAiUpscaleModel NOTIFY configChanged)
+
+    Q_PROPERTY(QString displayDefaultOutput READ displayDefaultOutput WRITE setDisplayDefaultOutput NOTIFY configChanged)
+    Q_PROPERTY(QString displayFallbackMode READ displayFallbackMode WRITE setDisplayFallbackMode NOTIFY configChanged)
+    Q_PROPERTY(QStringList displayIgnoredOutputs READ displayIgnoredOutputs WRITE setDisplayIgnoredOutputs NOTIFY configChanged)
+    Q_PROPERTY(QString displayIgnoredOutputsText READ displayIgnoredOutputsText WRITE setDisplayIgnoredOutputsText NOTIFY configChanged)
+    Q_PROPERTY(QString displaySplitStateFile READ displaySplitStateFile WRITE setDisplaySplitStateFile NOTIFY configChanged)
+    Q_PROPERTY(QVariantMap displayDesktopModes READ displayDesktopModes NOTIFY configChanged)
+    Q_PROPERTY(bool displayAvoidDci4k READ displayAvoidDci4k WRITE setDisplayAvoidDci4k NOTIFY configChanged)
+    Q_PROPERTY(int displayMinHealthyHz READ displayMinHealthyHz WRITE setDisplayMinHealthyHz NOTIFY configChanged)
+    Q_PROPERTY(int displayMaxDesktopHz READ displayMaxDesktopHz WRITE setDisplayMaxDesktopHz NOTIFY configChanged)
+    Q_PROPERTY(int displayCinema4kMinHeight READ displayCinema4kMinHeight WRITE setDisplayCinema4kMinHeight NOTIFY configChanged)
+    Q_PROPERTY(QString displayCinemaHdMode READ displayCinemaHdMode WRITE setDisplayCinemaHdMode NOTIFY configChanged)
+    Q_PROPERTY(QString displayCinemaUhdMode READ displayCinemaUhdMode WRITE setDisplayCinemaUhdMode NOTIFY configChanged)
 
 public:
     explicit AppConfig(const QString &configPath = QString(), QObject *parent = nullptr);
@@ -115,6 +130,46 @@ public:
     QString aiUpscaleModel() const { return m_aiUpscaleModel; }
     void setAiUpscaleModel(const QString &model);
 
+    QString displayDefaultOutput() const { return m_displayDefaultOutput; }
+    void setDisplayDefaultOutput(const QString &output);
+
+    QString displayFallbackMode() const { return m_displayFallbackMode; }
+    void setDisplayFallbackMode(const QString &mode);
+
+    QStringList displayIgnoredOutputs() const { return m_displayIgnoredOutputs; }
+    void setDisplayIgnoredOutputs(const QStringList &prefixes);
+
+    QString displayIgnoredOutputsText() const { return m_displayIgnoredOutputs.join(QStringLiteral(", ")); }
+    void setDisplayIgnoredOutputsText(const QString &csv);
+
+    QString displaySplitStateFile() const { return m_displaySplitStateFile; }
+    void setDisplaySplitStateFile(const QString &fileName);
+
+    QVariantMap displayDesktopModes() const { return m_displayDesktopModes; }
+    Q_INVOKABLE QString displayDesktopModeForOutput(const QString &output) const;
+    Q_INVOKABLE void setDisplayDesktopModeForOutput(const QString &output, const QString &mode);
+    Q_INVOKABLE void clearDisplayDesktopModes();
+
+    bool displayAvoidDci4k() const { return m_displayAvoidDci4k; }
+    void setDisplayAvoidDci4k(bool avoid);
+
+    int displayMinHealthyHz() const { return m_displayMinHealthyHz; }
+    void setDisplayMinHealthyHz(int hz);
+
+    int displayMaxDesktopHz() const { return m_displayMaxDesktopHz; }
+    void setDisplayMaxDesktopHz(int hz);
+
+    int displayCinema4kMinHeight() const { return m_displayCinema4kMinHeight; }
+    void setDisplayCinema4kMinHeight(int height);
+
+    QString displayCinemaHdMode() const { return m_displayCinemaHdMode; }
+    void setDisplayCinemaHdMode(const QString &mode);
+
+    QString displayCinemaUhdMode() const { return m_displayCinemaUhdMode; }
+    void setDisplayCinemaUhdMode(const QString &mode);
+
+    Q_INVOKABLE void resetDisplayDefaults();
+
     bool load();
     bool save() const;
 
@@ -160,4 +215,16 @@ private:
     QString m_aiFrameGenModel;
     int m_aiFrameGenMultiplier = 2;
     QString m_aiUpscaleModel;
+
+    QString m_displayDefaultOutput = QStringLiteral("DP-1");
+    QString m_displayFallbackMode = QStringLiteral("2560x1440@119.998Hz");
+    QStringList m_displayIgnoredOutputs{QStringLiteral("HEADLESS")};
+    QString m_displaySplitStateFile = QStringLiteral("sway_split_state");
+    QVariantMap m_displayDesktopModes;
+    bool m_displayAvoidDci4k = true;
+    int m_displayMinHealthyHz = 49;
+    int m_displayMaxDesktopHz = 125;
+    int m_displayCinema4kMinHeight = 1440;
+    QString m_displayCinemaHdMode = QStringLiteral("1920x1080");
+    QString m_displayCinemaUhdMode = QStringLiteral("3840x2160");
 };

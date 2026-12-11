@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUuid>
@@ -266,6 +267,145 @@ void AppConfig::setAiUpscaleModel(const QString &model)
     Q_EMIT configChanged();
 }
 
+void AppConfig::setDisplayDefaultOutput(const QString &output)
+{
+    const QString clean = output.trimmed();
+    if (m_displayDefaultOutput == clean) return;
+    m_displayDefaultOutput = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayFallbackMode(const QString &mode)
+{
+    const QString clean = mode.trimmed();
+    if (m_displayFallbackMode == clean) return;
+    m_displayFallbackMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayIgnoredOutputs(const QStringList &prefixes)
+{
+    QStringList clean;
+    for (const QString &p : prefixes) {
+        const QString t = p.trimmed();
+        if (!t.isEmpty() && !clean.contains(t)) clean.append(t);
+    }
+    if (m_displayIgnoredOutputs == clean) return;
+    m_displayIgnoredOutputs = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayIgnoredOutputsText(const QString &csv)
+{
+    setDisplayIgnoredOutputs(csv.split(QLatin1Char(','), Qt::SkipEmptyParts));
+}
+
+void AppConfig::setDisplaySplitStateFile(const QString &fileName)
+{
+    const QString clean = fileName.trimmed();
+    if (m_displaySplitStateFile == clean) return;
+    m_displaySplitStateFile = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+QString AppConfig::displayDesktopModeForOutput(const QString &output) const
+{
+    return m_displayDesktopModes.value(output).toString();
+}
+
+void AppConfig::setDisplayDesktopModeForOutput(const QString &output, const QString &mode)
+{
+    const QString cleanOut = output.trimmed();
+    const QString cleanMode = mode.trimmed();
+    if (cleanOut.isEmpty() || cleanMode.isEmpty()) return;
+    if (m_displayDesktopModes.value(cleanOut).toString() == cleanMode) return;
+    m_displayDesktopModes.insert(cleanOut, cleanMode);
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::clearDisplayDesktopModes()
+{
+    if (m_displayDesktopModes.isEmpty()) return;
+    m_displayDesktopModes.clear();
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayAvoidDci4k(bool avoid)
+{
+    if (m_displayAvoidDci4k == avoid) return;
+    m_displayAvoidDci4k = avoid;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayMinHealthyHz(int hz)
+{
+    const int clamped = qBound(0, hz, 240);
+    if (m_displayMinHealthyHz == clamped) return;
+    m_displayMinHealthyHz = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayMaxDesktopHz(int hz)
+{
+    const int clamped = qBound(24, hz, 360);
+    if (m_displayMaxDesktopHz == clamped) return;
+    m_displayMaxDesktopHz = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayCinema4kMinHeight(int height)
+{
+    const int clamped = qBound(480, height, 4320);
+    if (m_displayCinema4kMinHeight == clamped) return;
+    m_displayCinema4kMinHeight = clamped;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayCinemaHdMode(const QString &mode)
+{
+    const QString clean = mode.trimmed();
+    if (clean.isEmpty() || m_displayCinemaHdMode == clean) return;
+    m_displayCinemaHdMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::setDisplayCinemaUhdMode(const QString &mode)
+{
+    const QString clean = mode.trimmed();
+    if (clean.isEmpty() || m_displayCinemaUhdMode == clean) return;
+    m_displayCinemaUhdMode = clean;
+    save();
+    Q_EMIT configChanged();
+}
+
+void AppConfig::resetDisplayDefaults()
+{
+    m_displayDefaultOutput = QStringLiteral("DP-1");
+    m_displayFallbackMode = QStringLiteral("2560x1440@119.998Hz");
+    m_displayIgnoredOutputs = QStringList{QStringLiteral("HEADLESS")};
+    m_displaySplitStateFile = QStringLiteral("sway_split_state");
+    m_displayDesktopModes.clear();
+    m_displayAvoidDci4k = true;
+    m_displayMinHealthyHz = 49;
+    m_displayMaxDesktopHz = 125;
+    m_displayCinema4kMinHeight = 1440;
+    m_displayCinemaHdMode = QStringLiteral("1920x1080");
+    m_displayCinemaUhdMode = QStringLiteral("3840x2160");
+    save();
+    Q_EMIT configChanged();
+}
+
 bool AppConfig::load()
 {
     QFile file(m_configPath);
@@ -348,6 +488,56 @@ bool AppConfig::load()
     m_aiFrameGenModel = obj.value(QStringLiteral("aiFrameGenModel")).toString();
     m_aiFrameGenMultiplier = qBound(2, obj.value(QStringLiteral("aiFrameGenMultiplier")).toInt(2), 4);
     m_aiUpscaleModel = obj.value(QStringLiteral("aiUpscaleModel")).toString();
+
+    const bool missingDisplaySchema = !obj.contains(QStringLiteral("displayAvoidDci4k"))
+                                      || !obj.contains(QStringLiteral("displayIgnoredOutputs"));
+
+    m_displayDefaultOutput = obj.value(QStringLiteral("displayDefaultOutput")).toString(QStringLiteral("DP-1")).trimmed();
+    if (m_displayDefaultOutput.isEmpty()) m_displayDefaultOutput = QStringLiteral("DP-1");
+    m_displayFallbackMode = obj.value(QStringLiteral("displayFallbackMode")).toString(QStringLiteral("2560x1440@119.998Hz")).trimmed();
+    if (m_displayFallbackMode.isEmpty()) m_displayFallbackMode = QStringLiteral("2560x1440@119.998Hz");
+
+    if (obj.contains(QStringLiteral("displayIgnoredOutputs")) && obj.value(QStringLiteral("displayIgnoredOutputs")).isArray()) {
+        QStringList prefixes;
+        const QJsonArray arr = obj.value(QStringLiteral("displayIgnoredOutputs")).toArray();
+        for (const QJsonValue &v : arr) {
+            const QString s = v.toString().trimmed();
+            if (!s.isEmpty() && !prefixes.contains(s)) prefixes.append(s);
+        }
+        m_displayIgnoredOutputs = prefixes;
+    } else {
+        m_displayIgnoredOutputs = QStringList{QStringLiteral("HEADLESS")};
+    }
+
+    if (obj.contains(QStringLiteral("displaySplitStateFile"))) {
+        m_displaySplitStateFile = obj.value(QStringLiteral("displaySplitStateFile")).toString().trimmed();
+    } else {
+        m_displaySplitStateFile = QStringLiteral("sway_split_state");
+    }
+
+    m_displayDesktopModes.clear();
+    if (obj.value(QStringLiteral("displayDesktopModes")).isObject()) {
+        const QJsonObject dmObj = obj.value(QStringLiteral("displayDesktopModes")).toObject();
+        for (auto it = dmObj.begin(); it != dmObj.end(); ++it) {
+            const QString val = it.value().toString().trimmed();
+            if (!it.key().trimmed().isEmpty() && !val.isEmpty()) {
+                m_displayDesktopModes.insert(it.key().trimmed(), val);
+            }
+        }
+    }
+
+    m_displayAvoidDci4k = obj.value(QStringLiteral("displayAvoidDci4k")).toBool(true);
+    m_displayMinHealthyHz = qBound(0, obj.value(QStringLiteral("displayMinHealthyHz")).toInt(49), 240);
+    m_displayMaxDesktopHz = qBound(24, obj.value(QStringLiteral("displayMaxDesktopHz")).toInt(125), 360);
+    m_displayCinema4kMinHeight = qBound(480, obj.value(QStringLiteral("displayCinema4kMinHeight")).toInt(1440), 4320);
+    m_displayCinemaHdMode = obj.value(QStringLiteral("displayCinemaHdMode")).toString(QStringLiteral("1920x1080")).trimmed();
+    if (m_displayCinemaHdMode.isEmpty()) m_displayCinemaHdMode = QStringLiteral("1920x1080");
+    m_displayCinemaUhdMode = obj.value(QStringLiteral("displayCinemaUhdMode")).toString(QStringLiteral("3840x2160")).trimmed();
+    if (m_displayCinemaUhdMode.isEmpty()) m_displayCinemaUhdMode = QStringLiteral("3840x2160");
+
+    if (missingDisplaySchema) {
+        save();
+    }
     return true;
 }
 
@@ -383,6 +573,26 @@ bool AppConfig::save() const
     obj.insert(QStringLiteral("aiFrameGenModel"), m_aiFrameGenModel);
     obj.insert(QStringLiteral("aiFrameGenMultiplier"), m_aiFrameGenMultiplier);
     obj.insert(QStringLiteral("aiUpscaleModel"), m_aiUpscaleModel);
+
+    obj.insert(QStringLiteral("displayDefaultOutput"), m_displayDefaultOutput);
+    obj.insert(QStringLiteral("displayFallbackMode"), m_displayFallbackMode);
+    QJsonArray ignoredArr;
+    for (const QString &p : m_displayIgnoredOutputs) {
+        ignoredArr.append(p);
+    }
+    obj.insert(QStringLiteral("displayIgnoredOutputs"), ignoredArr);
+    obj.insert(QStringLiteral("displaySplitStateFile"), m_displaySplitStateFile);
+    QJsonObject dmObj;
+    for (auto it = m_displayDesktopModes.begin(); it != m_displayDesktopModes.end(); ++it) {
+        dmObj.insert(it.key(), it.value().toString());
+    }
+    obj.insert(QStringLiteral("displayDesktopModes"), dmObj);
+    obj.insert(QStringLiteral("displayAvoidDci4k"), m_displayAvoidDci4k);
+    obj.insert(QStringLiteral("displayMinHealthyHz"), m_displayMinHealthyHz);
+    obj.insert(QStringLiteral("displayMaxDesktopHz"), m_displayMaxDesktopHz);
+    obj.insert(QStringLiteral("displayCinema4kMinHeight"), m_displayCinema4kMinHeight);
+    obj.insert(QStringLiteral("displayCinemaHdMode"), m_displayCinemaHdMode);
+    obj.insert(QStringLiteral("displayCinemaUhdMode"), m_displayCinemaUhdMode);
 
     QFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

@@ -31,9 +31,20 @@ static constexpr quint32 kIpcSubscribe = 2;
 DisplayModeController::DisplayModeController(AppConfig *config, QObject *parent)
     : QObject(parent)
     , m_config(config)
-    , m_desktopMode(baseDesktopMode())
-    , m_currentMode(baseDesktopMode())
 {
+    const DisplayModeRules rules = rulesFromConfig(m_config);
+    m_outputName = rules.defaultOutput;
+    m_desktopMode = rules.fallbackDesktopMode;
+    m_currentMode = rules.fallbackDesktopMode;
+
+    if (m_config) {
+        connect(m_config, &AppConfig::configChanged, this, [this]() {
+            if (!m_swaySockPath.isEmpty() || m_winAvailable) {
+                m_evaluateDebounce.start(60);
+            }
+        });
+    }
+
     m_evaluateDebounce.setSingleShot(true);
     m_evaluateDebounce.setInterval(120);
     connect(&m_evaluateDebounce, &QTimer::timeout, this, [this]() {
@@ -86,30 +97,84 @@ QString DisplayModeController::baseDesktopMode()
     return QStringLiteral("2560x1440@119.998Hz");
 }
 
+DisplayModeRules DisplayModeController::rulesFromConfig(const AppConfig *config)
+{
+    DisplayModeRules rules;
+    if (!config) {
+        return rules;
+    }
+    if (!config->displayDefaultOutput().trimmed().isEmpty()) {
+        rules.defaultOutput = config->displayDefaultOutput().trimmed();
+    }
+    if (!config->displayFallbackMode().trimmed().isEmpty()) {
+        rules.fallbackDesktopMode = config->displayFallbackMode().trimmed();
+    }
+    rules.ignoredOutputPrefixes = config->displayIgnoredOutputs();
+    rules.splitStateFile = config->displaySplitStateFile().trimmed();
+    rules.avoidDci4k = config->displayAvoidDci4k();
+    rules.minHealthyHz = config->displayMinHealthyHz();
+    rules.maxDesktopHz = config->displayMaxDesktopHz();
+    rules.cinema4kMinHeight = config->displayCinema4kMinHeight();
+    if (!config->displayCinemaHdMode().trimmed().isEmpty()) {
+        rules.cinemaHdMode = config->displayCinemaHdMode().trimmed();
+    }
+    if (!config->displayCinemaUhdMode().trimmed().isEmpty()) {
+        rules.cinemaUhdMode = config->displayCinemaUhdMode().trimmed();
+    }
+    return rules;
+}
+
+bool DisplayModeController::isOutputIgnored(const QString &name, const QStringList &ignoredPrefixes)
+{
+    for (const QString &prefix : ignoredPrefixes) {
+        if (!prefix.isEmpty() && name.startsWith(prefix, Qt::CaseInsensitive)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void parseWxH(const QString &mode, int fallbackW, int fallbackH, int &outW, int &outH)
+{
+    static const QRegularExpression re(QStringLiteral(R"(^(\d+)x(\d+))"));
+    const QRegularExpressionMatch m = re.match(mode);
+    if (m.hasMatch()) {
+        outW = m.captured(1).toInt();
+        outH = m.captured(2).toInt();
+        if (outW > 0 && outH > 0) return;
+    }
+    outW = fallbackW;
+    outH = fallbackH;
+}
+
 QString DisplayModeController::pickHealthyDesktopMode(const QList<OutputModeEntry> &availableModes,
                                                       int curW,
                                                       int curH,
                                                       double curHz,
-                                                      const QString &currentModeString)
+                                                      const QString &currentModeString,
+                                                      const DisplayModeRules &rules)
 {
-    const bool isDci4k = (curW == 4096 && curH == 2160);
-    const bool isLowHz = (curHz > 0.0 && curHz < 45.0);
+    const bool isDci4k = rules.avoidDci4k && (curW == 4096 && curH == 2160);
+    const double lowHzCutoff = std::max(0.0, static_cast<double>(rules.minHealthyHz) - 4.0);
+    const bool isLowHz = (rules.minHealthyHz > 0 && curHz > 0.0 && curHz < lowHzCutoff);
     if (!isDci4k && !isLowHz) {
         return currentModeString;
     }
 
-    auto isHealthy = [](const OutputModeEntry &m) {
+    auto isHealthy = [&](const OutputModeEntry &m) {
+        const bool blockedDci = rules.avoidDci4k && (m.width == 4096 && m.height == 2160);
         return m.width > 0 && m.height >= 720
-               && !(m.width == 4096 && m.height == 2160)
-               && m.refreshHz >= 49.0;
+               && !blockedDci
+               && m.refreshHz >= static_cast<double>(rules.minHealthyHz);
     };
 
     const int wantW = isDci4k ? 3840 : curW;
     const int wantH = curH;
 
-    auto betterRefresh = [](double a, double b) {
-        const bool aCap = (a <= 125.0);
-        const bool bCap = (b <= 125.0);
+    auto betterRefresh = [&](double a, double b) {
+        const double cap = static_cast<double>(std::max(30, rules.maxDesktopHz));
+        const bool aCap = (a <= cap);
+        const bool bCap = (b <= cap);
         if (aCap != bCap) return aCap;
         return a > b;
     };
@@ -137,7 +202,7 @@ QString DisplayModeController::pickHealthyDesktopMode(const QList<OutputModeEntr
         const int64_t areaM = static_cast<int64_t>(m.width) * m.height;
         const int64_t areaBest = static_cast<int64_t>(bestAny->width) * bestAny->height;
         if (areaM != areaBest) {
-            if (areaM > areaBest && m.width <= 3840) bestAny = &m;
+            if (areaM > areaBest && (!rules.avoidDci4k || m.width <= 3840)) bestAny = &m;
         } else if (betterRefresh(m.refreshHz, bestAny->refreshHz)) {
             bestAny = &m;
         }
@@ -156,14 +221,17 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
                                                   int videoHeight,
                                                   bool shaderActive,
                                                   const QList<OutputModeEntry> &availableModes,
-                                                  const QString &desktopMode)
+                                                  const QString &desktopMode,
+                                                  const DisplayModeRules &rules)
 {
-    const QString fallback = desktopMode.isEmpty() ? baseDesktopMode() : desktopMode;
+    const QString fallback = desktopMode.isEmpty()
+                                 ? (rules.fallbackDesktopMode.isEmpty() ? baseDesktopMode() : rules.fallbackDesktopMode)
+                                 : desktopMode;
     if (policy == QStringLiteral("off") || fps <= 0.0 || videoHeight <= 0) {
         return fallback;
     }
 
-    const bool want4k = (videoHeight > 1440) || shaderActive;
+    const bool want4k = (videoHeight > rules.cinema4kMinHeight) || shaderActive;
 
     auto approx = [](double a, double b) {
         return std::abs(a - b) < 0.012;
@@ -193,6 +261,14 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
         return fallback;
     }
 
+    int preferredWidth = 0;
+    int preferredHeight = 0;
+    parseWxH(want4k ? rules.cinemaUhdMode : rules.cinemaHdMode,
+             want4k ? 3840 : 1920,
+             want4k ? 2160 : 1080,
+             preferredWidth,
+             preferredHeight);
+
     // If actual output modes were probed, pick matching resolution + refresh
     if (!availableModes.isEmpty()) {
         if (policy == QStringLiteral("refresh")) {
@@ -210,21 +286,21 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
             return fallback;
         }
 
-        const int preferredWidth = want4k ? 3840 : 1920;
-        const int preferredHeight = want4k ? 2160 : 1080;
         for (const OutputModeEntry &m : availableModes) {
             if (m.width == preferredWidth && m.height == preferredHeight && std::abs(m.refreshHz - targetHz) < 0.012) {
                 return m.modeString;
             }
         }
         for (const OutputModeEntry &m : availableModes) {
-            if (m.height == preferredHeight && !(m.width == 4096 && m.height == 2160) && std::abs(m.refreshHz - targetHz) < 0.012) {
+            const bool blockedDci = rules.avoidDci4k && (m.width == 4096 && m.height == 2160);
+            if (m.height == preferredHeight && !blockedDci && std::abs(m.refreshHz - targetHz) < 0.012) {
                 return m.modeString;
             }
         }
         // Fallback to any matching non-DCI refresh (e.g. 1080p@50Hz when 4K lacks 50Hz)
         for (const OutputModeEntry &m : availableModes) {
-            if (m.height >= 1080 && !(m.width == 4096 && m.height == 2160) && std::abs(m.refreshHz - targetHz) < 0.012) {
+            const bool blockedDci = rules.avoidDci4k && (m.width == 4096 && m.height == 2160);
+            if (m.height >= 1080 && !blockedDci && std::abs(m.refreshHz - targetHz) < 0.012) {
                 return m.modeString;
             }
         }
@@ -236,9 +312,9 @@ QString DisplayModeController::chooseModeForMedia(const QString &policy,
     }
 
     if (hzStr == QStringLiteral("50Hz")) {
-        return QStringLiteral("1920x1080@50Hz");
+        return QStringLiteral("%1@50Hz").arg(rules.cinemaHdMode);
     }
-    return QStringLiteral("%1@%2").arg(want4k ? QStringLiteral("3840x2160") : QStringLiteral("1920x1080"), hzStr);
+    return QStringLiteral("%1@%2").arg(want4k ? rules.cinemaUhdMode : rules.cinemaHdMode, hzStr);
 }
 
 QByteArray DisplayModeController::packIpc(quint32 type, const QByteArray &payload)
@@ -324,13 +400,30 @@ void DisplayModeController::restoreDesktopMode()
     }
 }
 
+void DisplayModeController::captureCurrentDesktopMode()
+{
+    if (m_currentMode.isEmpty() || m_outputName.isEmpty()) return;
+    if (m_desktopMode != m_currentMode) {
+        m_desktopMode = m_currentMode;
+        Q_EMIT desktopModeChanged();
+    }
+    m_desktopModeLocked = true;
+    if (m_config) {
+        m_config->setDisplayDesktopModeForOutput(m_outputName, m_currentMode);
+    }
+}
+
 bool DisplayModeController::isSplitOrPipActive() const
 {
-    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    if (!runtimeDir.isEmpty() && QFileInfo::exists(runtimeDir + QStringLiteral("/sway_split_state"))) {
-        return true;
+    const DisplayModeRules rules = rulesFromConfig(m_config);
+    if (rules.splitStateFile.isEmpty()) {
+        return false;
     }
-    return false;
+    if (rules.splitStateFile.startsWith(QLatin1Char('/'))) {
+        return QFileInfo::exists(rules.splitStateFile);
+    }
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    return !runtimeDir.isEmpty() && QFileInfo::exists(runtimeDir + QLatin1Char('/') + rules.splitStateFile);
 }
 
 static bool findAppVisibleInTree(const QJsonObject &node, bool &isVisibleOutput, QString &outOutputName)
@@ -402,6 +495,8 @@ void DisplayModeController::queryOutputsAndEvaluate()
         return;
     }
 
+    const DisplayModeRules rules = rulesFromConfig(m_config);
+
     // Locate which output jellyfin-tv is currently on and whether it is visible
     bool appVisible = false;
     QString detectedOutput;
@@ -424,7 +519,7 @@ void DisplayModeController::queryOutputsAndEvaluate()
             targetOut = o;
             break;
         }
-        if (targetOut.isEmpty() && o.value(QStringLiteral("active")).toBool(false) && !name.startsWith(QStringLiteral("HEADLESS"))) {
+        if (targetOut.isEmpty() && o.value(QStringLiteral("active")).toBool(false) && !isOutputIgnored(name, rules.ignoredOutputPrefixes)) {
             targetOut = o;
         }
     }
@@ -434,6 +529,7 @@ void DisplayModeController::queryOutputsAndEvaluate()
         if (m_outputName != newOutName) {
             m_outputName = newOutName;
             m_desktopModeLocked = false;
+            Q_EMIT outputNameChanged();
         }
         const QJsonObject cm = targetOut.value(QStringLiteral("current_mode")).toObject();
         const int cmW = cm.value(QStringLiteral("width")).toInt();
@@ -457,20 +553,47 @@ void DisplayModeController::queryOutputsAndEvaluate()
             e.modeString = formatModeString(e.width, e.height, mo.value(QStringLiteral("refresh")).toInt());
             m_availableModes.append(e);
         }
-        if (!m_playing && !m_outputName.startsWith(QStringLiteral("HEADLESS")) && !cm.isEmpty()) {
-            const bool stuckMode = (cmW == 4096 && cmH == 2160) || (cmHz > 0.0 && cmHz < 45.0);
-            if (!stuckMode) {
-                m_desktopMode = m_currentMode;
+        const bool ignoredOut = isOutputIgnored(m_outputName, rules.ignoredOutputPrefixes);
+        if (!m_playing && !ignoredOut && !cm.isEmpty()) {
+            const bool isDci = rules.avoidDci4k && (cmW == 4096 && cmH == 2160);
+            const double lowCutoff = std::max(0.0, static_cast<double>(rules.minHealthyHz) - 4.0);
+            const bool isLowHz = (rules.minHealthyHz > 0 && cmHz > 0.0 && cmHz < lowCutoff);
+            if (!isDci && !isLowHz) {
+                if (m_desktopMode != m_currentMode) {
+                    m_desktopMode = m_currentMode;
+                    Q_EMIT desktopModeChanged();
+                }
                 m_desktopModeLocked = true;
+                if (m_config) {
+                    m_config->setDisplayDesktopModeForOutput(m_outputName, m_desktopMode);
+                }
             } else if (!m_desktopModeLocked) {
-                m_desktopMode = pickHealthyDesktopMode(m_availableModes, cmW, cmH, cmHz, m_currentMode);
+                QString recovered;
+                if (m_config) {
+                    const QString saved = m_config->displayDesktopModeForOutput(m_outputName);
+                    if (!saved.isEmpty()) {
+                        for (const OutputModeEntry &entry : m_availableModes) {
+                            if (entry.modeString == saved) {
+                                recovered = saved;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (recovered.isEmpty()) {
+                    recovered = pickHealthyDesktopMode(m_availableModes, cmW, cmH, cmHz, m_currentMode, rules);
+                }
+                if (m_desktopMode != recovered) {
+                    m_desktopMode = recovered;
+                    Q_EMIT desktopModeChanged();
+                }
                 m_desktopModeLocked = true;
             }
         }
     }
 
-    const bool onHeadless = m_outputName.startsWith(QStringLiteral("HEADLESS"));
-    m_appWorkspaceActive = appVisible && !onHeadless;
+    const bool onIgnored = isOutputIgnored(m_outputName, rules.ignoredOutputPrefixes);
+    m_appWorkspaceActive = appVisible && !onIgnored;
 
     if (!m_appWorkspaceActive || !m_playing || isSplitOrPipActive()) {
         applyTargetMode(m_desktopMode);
@@ -488,7 +611,8 @@ void DisplayModeController::queryOutputsAndEvaluate()
                                                 m_videoHeight,
                                                 m_shaderActive,
                                                 m_availableModes,
-                                                m_desktopMode);
+                                                m_desktopMode,
+                                                rules);
     if (target == m_currentMode) {
         Q_EMIT modeReadyNoSwitch();
         return;
@@ -584,6 +708,7 @@ void DisplayModeController::probeWindowsModesAndEvaluate()
         return;
     }
 
+    const DisplayModeRules rules = rulesFromConfig(m_config);
     const QString effectivePolicy = (m_config && !m_config->aiFrameGenModel().isEmpty())
                                       ? QStringLiteral("off")
                                       : (m_config ? m_config->displayModePolicy() : QStringLiteral("off"));
@@ -592,7 +717,8 @@ void DisplayModeController::probeWindowsModesAndEvaluate()
                                                 m_videoHeight,
                                                 m_shaderActive,
                                                 m_availableModes,
-                                                m_desktopMode);
+                                                m_desktopMode,
+                                                rules);
     if (target == m_currentMode) {
         Q_EMIT modeReadyNoSwitch();
         return;

@@ -8,4 +8,5 @@ private Q_SLOTS:
     void matchesCinemaModesAnd4kWhenShaderActive();
     void staysDesktopWhenPolicyOff();
     void matchesRefreshOnlyAtDesktopResolution();
+    void customDisplayRulesPersistAndApply();
 };
