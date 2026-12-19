@@ -254,6 +254,7 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
         if (m_active && m_player) {
             reportProgress(m_player->paused());
         }
+        Q_EMIT pausedChanged();
     });
     connect(m_player, &MpvPlayerItem::durationChanged, this, [this]() {
         if (m_active && m_player && m_player->duration() > 0.0) {
@@ -277,6 +278,7 @@ void PlaybackController::attachPlayer(MpvPlayerItem *player)
         reportStart();
         m_progressTimer.start();
     });
+    Q_EMIT playerAttached();
     connect(m_player, &MpvPlayerItem::playbackFinished, this, [this]() {
         if (!m_active) return;
         reportStopped();

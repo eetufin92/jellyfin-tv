@@ -93,6 +93,10 @@ set(APP_SOURCES
 if(ANDROID)
   list(APPEND APP_HEADERS src/player/AndroidFrameGenRenderer.hpp)
   list(APPEND APP_SOURCES src/player/AndroidFrameGenRenderer.cpp)
+elseif(UNIX)
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+  list(APPEND APP_HEADERS src/system/MprisController.hpp)
+  list(APPEND APP_SOURCES src/system/MprisController.cpp)
 endif()
 
 qt_add_executable(jellyfin-tv
@@ -120,6 +124,10 @@ target_link_libraries(jellyfin-tv PRIVATE
   MpvQt::MpvQt
   Libmpv::Libmpv
 )
+
+if(UNIX AND NOT ANDROID)
+  target_link_libraries(jellyfin-tv PRIVATE Qt6::DBus)
+endif()
 
 if(ANDROID)
   set(_extra_libs "${LIBMPV_LIBRARY}")

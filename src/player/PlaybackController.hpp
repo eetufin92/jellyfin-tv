@@ -54,6 +54,7 @@ public:
     ~PlaybackController() override;
 
     Q_INVOKABLE void attachPlayer(MpvPlayerItem *player);
+    MpvPlayerItem *player() const { return m_player; }
     void setDisplayModeAvailable(bool available) { m_displayModeAvailable = available; }
 
     bool active() const { return m_active; }
@@ -119,6 +120,8 @@ Q_SIGNALS:
     void sleepTimerChanged();
     void playerOpened();
     void playerClosed();
+    void playerAttached();
+    void pausedChanged();
     void toastMessage(const QString &message);
 
 private:

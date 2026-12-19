@@ -7,6 +7,9 @@
 #include "system/AiModelManager.hpp"
 #include "system/DisplayModeController.hpp"
 #include "system/LosslessScalingController.hpp"
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#include "system/MprisController.hpp"
+#endif
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -168,6 +171,9 @@ int main(int argc, char *argv[])
     DisplayModeController displayMode(&config);
     LosslessScalingController losslessScaling(&config);
     AiModelManager aiModels(&config);
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    MprisController mpris(&playback);
+#endif
     QObject::connect(&displayMode, &DisplayModeController::modeSwitched,
                      &playback, &PlaybackController::handleDisplayModeSwitched);
     QObject::connect(&displayMode, &DisplayModeController::modeReadyNoSwitch,

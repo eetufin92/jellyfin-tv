@@ -81,10 +81,15 @@ moc_headers = [
   'src/system/LosslessScalingController.hpp',
 ]
 
+if host_machine.system() == 'linux'
+  extra_qt_deps += [dependency('qt6', modules: ['DBus'])]
+  moc_headers += ['src/system/MprisController.hpp']
+endif
+
 moc_files = qt6.compile_moc(
   headers: moc_headers,
   include_directories: inc_src,
-  dependencies: [qt6_deps, mpvqt_dep, mpv_dep],
+  dependencies: [qt6_deps, mpvqt_dep, mpv_dep] + extra_qt_deps,
 )
 
 res_files = qt6.compile_resources(
@@ -104,6 +109,10 @@ core_sources = [
   'src/system/DisplayModeController.cpp',
   'src/system/LosslessScalingController.cpp',
 ]
+
+if host_machine.system() == 'linux'
+  core_sources += ['src/system/MprisController.cpp']
+endif
 
 if enable_win_ai
   extra_qt_deps += [dependency('qt6', modules: ['OpenGL'])]
