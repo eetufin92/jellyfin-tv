@@ -173,6 +173,32 @@ jobs:
           modules: 'qtwebsockets qtimageformats qtshadertools'
           cache: true
 
+      - name: Configure Gradle Maven Central Mirror
+        run: |
+          mkdir -p "${HOME}/.gradle/init.d"
+          cat << 'EOF' > "${HOME}/.gradle/init.d/maven-mirror.gradle"
+          allprojects {
+              buildscript {
+                  repositories {
+                      google()
+                      maven {
+                          url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                          name = "GCSMavenCentral"
+                      }
+                      mavenCentral()
+                  }
+              }
+              repositories {
+                  google()
+                  maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                      name = "GCSMavenCentral"
+                  }
+                  mavenCentral()
+              }
+          }
+          EOF
+
       - name: Build Android ARM64 APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
